@@ -1,0 +1,69 @@
+---
+name: cutspec
+description: AI-native declarative video editing using CutSpec (CLI, MCP, or HTTP REST API). Use whenever the user asks to edit, trim, cut silences, reframe (9:16/16:9/1:1 blur-pad), add transitions, speed up/slow down, color grade, apply 3D LUTs, add dynamic captions (ASS or CJK/Emoji pill-box), add text cards, PiP/logo overlays, split-screen, progress bar or audio waveform widgets, BGM with auto-ducking, privacy blur/pixelate, reverse/freeze frames, Ken Burns image motion, export MP4/MOV/WebM/GIF with thumbnails, or run AI GPU frame interpolation (RIFE) and lip-sync (MuseTalk/LatentSync) via CutSpec.
+---
+
+# CutSpec — AI-Native Declarative Video Editing
+
+CutSpec renders videos from a **declarative Timeline JSON** specification via the **`cutspec` CLI**, **MCP** (`https://api.cutspec.dev/mcp` or local stdio `@cutspec/mcp`), or **HTTP REST** (`https://api.cutspec.dev`). You never write raw FFmpeg filtergraphs—you inspect media first, compose a validated Timeline JSON, submit an async render job, and return the signed output URL (or downloaded local file).
+
+## Standard 5-Step Editing Workflow
+
+Follow this sequence for every editing request:
+
+1. **Ingest media (`asset://ast_...` or public `https://` URL)**
+   - **CLI (`cutspec`)**: Run `cutspec upload raw.mp4 --json` (computes SHA-256, instant dedupe + Direct-to-R2). `inspect`/`silences`/`contact-sheet`/`transcript` also auto-upload local file paths.
+   - **Local stdio MCP (`@cutspec/mcp`)**: Call `upload_media` with local file paths (SHA-256 instant dedupe + Direct-to-R2).
+   - **Remote HTTP MCP (`https://api.cutspec.dev/mcp`)**: Never pass local disk paths. If the user has no public URL, call `create_upload_link`, give them the browser URL, and poll `get_upload_status` until `COMPLETED` to get `asset://ast_...`.
+   - **HTTP REST**: `POST /v1/uploads/init` -> `PUT` presigned R2 URL -> `POST /v1/uploads/{asset_id}/complete`.
+2. **Perceive before editing (0 Credits)**
+   - Call `inspect_media` (CLI: `cutspec inspect <src> --json`) on every source first to learn exact `duration_sec`, `width`/`height`, `fps`, `has_audio`, and `is_hdr`. Never guess clip `end` timestamps beyond source duration.
+   - Call `detect_silences` (CLI: `cutspec silences <src> --json`) when removing dead air / jump-cutting talking heads.
+   - Call `extract_contact_sheet` (CLI: `cutspec contact-sheet <src> -o sheet.jpg --json`) when you need to visually inspect scenes, pick thumbnails, or place `blur_regions` / `overlays`.
+   - Call `get_transcript` (CLI: `cutspec transcript <src> --json`) when cutting by spoken words or generating word-level captions.
+3. **Compose Declarative Timeline JSON**
+   - Call `get_timeline_schema` (CLI: `cutspec schema`, REST: `GET /v1/schema`) whenever you need to verify exact field names.
+   - Prefer pure-CPU primitives (fast, low credits). Enable GPU stages (`frame_interpolation`, `lip_sync`) only when explicitly needed.
+4. **Validate & Submit (Charge-Safe)**
+   - Pre-flight offline with `cutspec validate timeline.json` or remotely (`cutspec validate timeline.json --remote` / `POST /v1/renders/validate`) to catch schema errors and inspect `estimated_credits` before charging.
+   - Always pass an `Idempotency-Key` (CLI `cutspec render` auto-generates one; pass `idempotency_key` in MCP `render_video`) so retries never double-charge.
+5. **Poll & Deliver**
+   - **CLI**: `cutspec render timeline.json --wait -o out.mp4 --thumb cover.jpg --json` handles submit, polling, and downloading in one step.
+   - **MCP / REST**: Poll `get_render_status` or `GET /v1/renders/{id}` until `COMPLETED` or `FAILED`.
+   - Return `output_url` (and `thumbnail_url` if enabled) or the downloaded local file. If a job `FAILED`, reserved credits are automatically refunded 100%—read `error_code`/`error_message`, fix the spec, and resubmit with a **new** `Idempotency-Key`.
+
+## Platform Capability Matrix
+
+| Category | Capabilities | Timeline JSON Location |
+| :--- | :--- | :--- |
+| **Output & Delivery** | `mp4`, `mov`, `webm`, `gif`; custom `WxH` resolution; `fps` 1–120; codecs `h264`/`h265`/`vp9`/`av1`; rate control (`crf`, `capped_vbr`, `abr`, `cbr`, `target_size_mb`, `two_pass`); `loudnorm` (-24 to -9 LUFS); auto JPEG `thumbnail`; `webhook_url` | `output.*` |
+| **HDR & Color** | Auto HDR->SDR tone mapping (`bt2390`, `hable`, `reinhard`, `mobius`); target spaces `sdr_bt709`, `hdr_bt2020_pq`, `hdr_bt2020_hlg` | `output.color` |
+| **Trim, Reframe & Motion** | Multi-clip concat; `start`/`end` trim; `crop` (`center*`, `blur_pad*`, or `w:h[:x:y]`); `speed` (0.25–4.0x); `volume` (0–5.0) & `mute`; static-image Ken Burns `motion` (`zoom_in`, `zoom_out`, `pan_left`, `pan_right`); 15 `xfade` transitions (`transition_out`) | `timeline[]` |
+| **Visual & Audio FX** | `transform` (`rotate` 0/90/180/270, `flip_h`, `flip_v`); `color_grade` (`brightness`, `contrast`, `saturation`, `sharpen`, `.cube` `lut_source`); `reverse`; `freeze_end` (0–15s); `audio_effects` (`denoise`, `telephone`, `echo`, `bass_boost`, `podcast_voice`); `blur_regions` (`blur`/`pixelate` privacy masking) | `timeline[]` |
+| **Multi-Track Layout** | `split_screen` (`vertical`/`horizontal`, ratio 0.2–0.8); `overlays` (PiP video/image/logo with scale/opacity/position); `text_overlays` (CJK/Latin `title_card`, `lower_third`, `cta_banner`, `pill_badge`); `widgets` (`progress_bar`, `audio_waveform`); `audio_overlay` (BGM/SFX with `loop`, `fade_in`/`fade_out`, `ducking`) | Top-level keys |
+| **Dynamic Captions** | Word-level animated subtitles (`auto_asr` or explicit `words`); **ASS** presets (`hormozi_pop`, `minimal_karaoke`, `clean_bold`); **Route-B RGBA (`skia`)** presets (`pill_box_emoji`, `gradient_pop`, `brand_pill` — full CJK + Color Emoji); platform `safe_zone` (`tiktok_9_16`, `reels_9_16`, `shorts_9_16`) | `captions` |
+| **AI GPU Stages (Modal)** | Frame interpolation (`rife_v4.25`, `rife_v4.26`, `scene_detection`); Lip-Sync (`fast` MuseTalk, `quality` LatentSync, `studio`, `only_talking_segments`) | `output.frame_interpolation`, `timeline[].lip_sync` |
+
+## Decision Rules & Common Pitfalls
+
+The Timeline JSON schema enforces `additionalProperties: false` everywhere. Avoid these common mistakes:
+
+- **Top-level shape**: Always `{ "output": {...}, "sources": {...}, "timeline": [...] }`. Do **not** wrap in `{"timeline": ...}` on REST `/v1/renders`, and do **not** use `width`/`height` inside `output`—use `"resolution": "1080x1920"`.
+- **MCP `render_video` parameter**: Pass the timeline object under `"timeline_json"` (not `"timeline"`).
+- **Audio effects**: `timeline[].audio_effects` is a **string array** (e.g., `["denoise", "podcast_voice"]`), not an object.
+- **Positions**:
+  - `text_overlays[].position`: `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right` (never `"bottom"`).
+  - `captions.position`: `top_center`, `middle_center`, `bottom_center`.
+  - `overlays[].position`: `top_left`, `top_right`, `bottom_left`, `bottom_right`, `center`, `custom` (requires `x`, `y`).
+  - `widgets[].position`: `top`, `bottom`.
+- **CJK & Emoji captions**: Use `engine: "skia"` (or `engine: "auto"` with `preset: "pill_box_emoji"` / `"gradient_pop"` / `"brand_pill"`) whenever captions include CJK characters or Color Emoji.
+- **Reframing landscape -> vertical (9:16)**: Use `crop: "blur_pad_9_16"` to preserve the full frame with a blurred background, or `crop: "center_9_16"` for a clean center crop.
+- **Sources map**: Every `source`, `secondary_source`, `audio_source`, `lut_source`, `overlays[].source`, and `audio_overlay[].source` must reference a key declared in top-level `sources` (which maps alias -> `asset://ast_...` or `https://...`).
+
+## Reference Documentation
+
+Load these references on demand when constructing complex timelines or calling REST/MCP endpoints:
+
+- **[references/timeline-capabilities.md](references/timeline-capabilities.md)** — Complete field-by-field reference of all P0/P1/P2 CPU and GPU options, enums, value ranges, and defaults.
+- **[references/recipes.md](references/recipes.md)** — Ready-to-use Timeline JSON recipes (TikTok/Shorts 9:16 with CJK+Emoji captions, Jump-Cut Podcast, Split-Screen Reaction, Static Image Slideshow with Ken Burns, Privacy Blur + Speed Ramp, RIFE 60fps, MuseTalk Lip-Sync, GIF/WebM).
+- **[references/api-and-mcp.md](references/api-and-mcp.md)** — `cutspec` CLI commands, remote HTTP MCP, local stdio MCP (`@cutspec/mcp`), HTTP REST API endpoints, Direct-to-R2 upload flow, credits/billing rules, webhooks, and error handling.

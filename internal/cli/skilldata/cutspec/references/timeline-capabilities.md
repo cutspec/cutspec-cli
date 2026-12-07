@@ -1,0 +1,206 @@
+# CutSpec Timeline Capabilities Reference
+
+Complete field-by-field reference for CutSpec Timeline JSON (`schemas/timeline.schema.json`). Every object enforces `additionalProperties: false`.
+
+## Table of Contents
+
+1. [Top-Level Structure](#1-top-level-structure)
+2. [`output` — Format, Color, Encoding, Audio, Thumbnail, RIFE, Webhook](#2-output)
+3. [`sources` — Media & LUT Registry](#3-sources)
+4. [`timeline[]` — Clip Editing, FX, Blur, Lip-Sync, Transitions](#4-timeline)
+5. [`split_screen` — Dual-View Layouts](#5-split_screen)
+6. [`overlays[]` — Picture-in-Picture & Logo Overlays](#6-overlays)
+7. [`text_overlays[]` — Title Cards, Lower Thirds & CTA Banners](#7-text_overlays)
+8. [`widgets[]` — Progress Bar & Audio Waveform](#8-widgets)
+9. [`audio_overlay[]` — BGM, SFX & Auto-Ducking](#9-audio_overlay)
+10. [`captions` — ASS & Route-B (CJK/Emoji) Dynamic Subtitles](#10-captions)
+
+---
+
+## 1. Top-Level Structure
+
+Required keys: `output`, `sources`, `timeline`.
+Optional keys: `split_screen`, `overlays`, `text_overlays`, `widgets`, `audio_overlay`, `captions`.
+
+---
+
+## 2. `output`
+
+| Field | Type | Required | Values / Range | Default | Notes |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| `format` | string | Yes | `mp4`, `mov`, `webm`, `gif` | — | `gif` uses 2-pass `palettegen`+`paletteuse` (no audio) |
+| `resolution` | string | Yes | `^\d+x\d+$` (e.g. `1080x1920`) | — | Width x Height in pixels |
+| `fps` | integer | Yes | `1` – `120` | — | Target output frame rate |
+| `webhook_url` | string\|null | No | Public `https://` URL | `null` | Signed with `X-Signature-256` HMAC-SHA256 |
+
+### `output.color`
+- `target_space`: `sdr_bt709`, `hdr_bt2020_pq`, `hdr_bt2020_hlg`
+- `tone_mapping`: `bt2390`, `hable`, `reinhard`, `mobius`
+- `auto_normalize_hdr`: boolean (default `true`) — automatically tone-maps HDR sources to SDR when `target_space` is SDR.
+
+### `output.frame_interpolation` (Modal GPU Stage)
+- `enabled`: boolean
+- `model`: `rife_v4.25`, `rife_v4.26` (recommended)
+- `scene_detection`: boolean (default `true`) — avoids ghosting across hard scene cuts.
+- Use when `output.fps` is higher than source fps (e.g. 24/30 -> 60fps).
+
+### `output.encoding`
+- `codec`: `h264`, `h265`, `vp9`, `av1`
+- `rate_control`: `crf`, `capped_vbr`, `abr`, `cbr`
+- `video_bitrate`, `max_bitrate`, `audio_bitrate`: string (e.g. `"8M"`, `"192k"`) or `null`
+- `target_size_mb`: number or `null` (auto-computes bitrate to fit file size budget)
+- `two_pass`: boolean (default `false`)
+- `pixel_format`: `yuv420p` (default), `yuv420p10le`, `yuv422p`, `yuv422p10le`, `yuv444p`, `yuv444p10le`
+
+### `output.audio`
+- `loudnorm`: boolean (default `false`) — EBU R128 loudness normalization
+- `target_lufs`: number `-24` to `-9` (default `-14`, standard for YouTube/TikTok/Podcasts)
+
+### `output.thumbnail`
+- `enabled`: boolean (default `false`) — extracts a JPEG thumbnail and returns `thumbnail_url` alongside `output_url`
+- `at_seconds`: number `>= 0` — timestamp in the final timeline to capture
+
+---
+
+## 3. `sources`
+
+Map of short alias -> URI string (`asset://ast_...` or public `https://...`).
+Can hold video clips, still images (PNG/JPEG/WebP), audio tracks (MP3/WAV/AAC/M4A), and 3D LUT files (`.cube`).
+
+```json
+"sources": {
+  "main": "asset://ast_01abc...",
+  "broll": "asset://ast_02def...",
+  "logo": "asset://ast_03ghi...",
+  "bgm": "asset://ast_04jkl...",
+  "cinema_lut": "https://cdn.example.com/film.cube"
+}
+```
+
+---
+
+## 4. `timeline[]`
+
+Ordered array of clips concatenated sequentially.
+
+| Field | Type | Required | Values / Range | Default | Notes |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| `source` | string | Yes | Key in `sources` | — | Video or still image |
+| `start` | number | Yes | `>= 0` | — | Source in-point (seconds); `0` for still images |
+| `end` | number | Yes | `> start` | — | Source out-point (seconds); defines display duration for still images |
+| `crop` | string | No | `center`, `center_9_16`, `center_16_9`, `center_1_1`, `blur_pad`, `blur_pad_9_16`, `blur_pad_16_9`, `blur_pad_1_1`, or `w:h[:x:y]` | — | `blur_pad*` fills letterbox/pillarbox with blurred source |
+| `speed` | number | No | `0.25` – `4.0` | `1.0` | Scales both video PTS and audio `atempo` |
+| `volume` | number | No | `0` – `5.0` | `1.0` | Linear gain multiplier |
+| `mute` | boolean | No | `true` / `false` | `false` | Silences clip audio |
+| `motion` | string | No | `none`, `zoom_in`, `zoom_out`, `pan_left`, `pan_right` | `none` | Ken Burns motion for still image sources |
+| `reverse` | boolean | No | `true` / `false` | `false` | Reverses video + audio |
+| `freeze_end` | number | No | `0` – `15` | `0` | Holds final frame for N seconds (with silence) |
+| `audio_effects` | string[] | No | `denoise`, `telephone`, `echo`, `bass_boost`, `podcast_voice` (max 8) | `[]` | Applied in order |
+
+### `timeline[].transform`
+- `rotate`: integer `0`, `90`, `180`, `270` (default `0`, clockwise degrees)
+- `flip_h`: boolean (default `false`, horizontal mirror)
+- `flip_v`: boolean (default `false`, vertical flip)
+
+### `timeline[].color_grade`
+- `brightness`: `-1.0` to `1.0` (default `0`)
+- `contrast`: `0` to `3.0` (default `1.0`)
+- `saturation`: `0` to `3.0` (default `1.0`)
+- `sharpen`: `0` to `2.0` (default `0`)
+- `lut_source`: key in `sources` pointing to a `.cube` 3D LUT file
+
+### `timeline[].blur_regions[]` (Privacy Masking)
+Array of normalized rectangles (`0.0` to `1.0` relative to frame width/height):
+- `x`*, `y`* (`0`–`1`), `width`*, `height`* (`>0`–`1`)
+- `mode`: `blur` (default) or `pixelate`
+- `strength`: integer `2`–`40` (default `16`)
+
+### `timeline[].transition_out` (15 xfade Transitions)
+- `type`*: `fade`, `dissolve`, `fadeblack`, `fadewhite`, `wipeleft`, `wiperight`, `wipeup`, `wipedown`, `slideleft`, `slideright`, `smoothleft`, `smoothright`, `zoomin`, `circleopen`, `circleclose`
+- `duration`*: seconds (`> 0`, must be shorter than both adjacent clips)
+
+### `timeline[].lip_sync` (Modal GPU Stage)
+- `enabled`*: boolean
+- `audio_source`: key in `sources` (required when `enabled: true`)
+- `model`: `fast` (MuseTalk — fastest/cheapest), `quality` (LatentSync — highest fidelity), `studio`
+- `only_talking_segments`: boolean (default `true`) — active speaker detection skips non-talking frames
+
+---
+
+## 5. `split_screen`
+
+Composites a secondary video alongside the main `timeline`:
+- `layout`*: `vertical` (top/bottom) or `horizontal` (left/right)
+- `secondary_source`*: key in `sources`
+- `secondary_start`: number `>= 0` (default `0`)
+- `secondary_crop`: same presets/syntax as `timeline[].crop`
+- `ratio`: number `0.2`–`0.8` (default `0.5`, main video share)
+
+---
+
+## 6. `overlays[]` (Max 20)
+
+Picture-in-picture B-roll video or image/logo watermark over the timeline:
+- `source`*: key in `sources`
+- `start`*, `end`*: timeline timestamps in seconds (`end > start`)
+- `position`: `top_left`, `top_right` (default), `bottom_left`, `bottom_right`, `center`, `custom`
+- `x`, `y`: integers in pixels (required when `position: "custom"`)
+- `scale`: `0.05`–`1.0` (default `0.25`, relative to output width)
+- `opacity`: `0`–`1.0` (default `1.0`)
+- `margin`: `0`–`400` px (default `32`)
+- `source_start`: `>= 0` s (default `0`, in-point for video overlays)
+
+---
+
+## 7. `text_overlays[]`
+
+Static or timed styled text cards (full CJK + Latin support via Noto fonts):
+- `text`* (1–200 chars), `subtitle` (optional, max 200 chars)
+- `start`*, `end`*: timeline timestamps in seconds
+- `style`: `title_card`, `lower_third` (default), `cta_banner`, `pill_badge`
+- `position`: `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right`
+- `bg_color`, `text_color`: hex strings (e.g. `"#111827"`, `"#FFFFFF"`)
+- `font_size`: integer `16`–`160`
+
+---
+
+## 8. `widgets[]` (Max 4)
+
+Data-driven visual HUD overlays:
+- `type`*: `progress_bar` or `audio_waveform`
+- `position`: `top` or `bottom`
+- `color`: `#RRGGBB`
+- `height`: integer `4`–`300` px
+- `opacity`: `0`–`1.0` (default `0.9`)
+
+---
+
+## 9. `audio_overlay[]` (Max 8)
+
+Background music or sound effects mixed under the main audio:
+- `source`*: key in `sources`
+- `volume`: `0`–`5` (recommended `0.15`–`0.30` for BGM under speech)
+- `fit_duration`: `stretch_audio`, `trim`, `none`
+- `loop`: boolean (default `false`)
+- `start_at`: number `>= 0` (timeline start time in seconds)
+- `fade_in`, `fade_out`: seconds (`>= 0`)
+- `ducking`: boolean (default `false`) — automatically lowers BGM volume when main track speech is active
+
+---
+
+## 10. `captions`
+
+Dynamic word-highlighted subtitles:
+- `enabled`: boolean
+- `source`: `auto_asr` (transcribe main audio automatically) or `words` (explicit word timings)
+- `engine`:
+  - `auto` (default): picks Route A (`ass`) for ASS presets, Route B (`skia`) for pill/emoji presets
+  - `ass`: libass vector rendering — presets: `hormozi_pop` (default), `minimal_karaoke`, `clean_bold`
+  - `skia`: frame-cached RGBA strip renderer (Pillow + Noto CJK + Noto Color Emoji) — presets: `pill_box_emoji` (default), `gradient_pop`, `brand_pill`
+- `preset`: preset name from above
+- `position`: `top_center`, `middle_center`, `bottom_center`
+- `safe_zone`: `none`, `tiktok_9_16`, `reels_9_16`, `shorts_9_16` (keeps captions clear of platform UI chrome)
+- `max_words_per_line`: integer `1`–`20`
+- `highlight_color`: `#RRGGBB` or `#RRGGBBAA`
+- `font_url`: optional public `https://` `.ttf`/`.otf` URL
+- `words`: required when `source: "words"` — array of `{ "word": "...", "start": 0.1, "end": 0.5 }` (max 20,000)
