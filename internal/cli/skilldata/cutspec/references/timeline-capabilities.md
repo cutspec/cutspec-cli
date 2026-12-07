@@ -88,13 +88,17 @@ Ordered array of clips concatenated sequentially.
 | `source` | string | Yes | Key in `sources` | — | Video or still image |
 | `start` | number | Yes | `>= 0` | — | Source in-point (seconds); `0` for still images |
 | `end` | number | Yes | `> start` | — | Source out-point (seconds); defines display duration for still images |
-| `crop` | string | No | `center`, `center_9_16`, `center_16_9`, `center_1_1`, `blur_pad`, `blur_pad_9_16`, `blur_pad_16_9`, `blur_pad_1_1`, or `w:h[:x:y]` | — | `blur_pad*` fills letterbox/pillarbox with blurred source |
+| `crop` | string | No | `center*`, `blur_pad*`, `auto_reframe`, `auto_reframe_9_16`, `auto_reframe_16_9`, `auto_reframe_1_1`, or `w:h[:x:y]` | — | `blur_pad*` fills with blurred source; `auto_reframe*` runs GPU face-tracking crop |
 | `speed` | number | No | `0.25` – `4.0` | `1.0` | Scales both video PTS and audio `atempo` |
 | `volume` | number | No | `0` – `5.0` | `1.0` | Linear gain multiplier |
 | `mute` | boolean | No | `true` / `false` | `false` | Silences clip audio |
 | `motion` | string | No | `none`, `zoom_in`, `zoom_out`, `pan_left`, `pan_right` | `none` | Ken Burns motion for still image sources |
 | `reverse` | boolean | No | `true` / `false` | `false` | Reverses video + audio |
 | `freeze_end` | number | No | `0` – `15` | `0` | Holds final frame for N seconds (with silence) |
+| `audio_fade_in` | number | No | `0` – `30` | `0` | Per-clip audio fade-in duration (seconds) |
+| `audio_fade_out` | number | No | `0` – `30` | `0` | Per-clip audio fade-out duration (seconds) |
+| `audio_lead_in` | number | No | `0` – `10` | `0` | **J-Cut**: starts clip audio N seconds before its video cut |
+| `audio_tail_out` | number | No | `0` – `10` | `0` | **L-Cut**: extends clip audio N seconds past its video cut |
 | `audio_effects` | string[] | No | `denoise`, `telephone`, `echo`, `bass_boost`, `podcast_voice` (max 8) | `[]` | Applied in order |
 
 ### `timeline[].transform`
@@ -118,6 +122,11 @@ Array of normalized rectangles (`0.0` to `1.0` relative to frame width/height):
 ### `timeline[].transition_out` (15 xfade Transitions)
 - `type`*: `fade`, `dissolve`, `fadeblack`, `fadewhite`, `wipeleft`, `wiperight`, `wipeup`, `wipedown`, `slideleft`, `slideright`, `smoothleft`, `smoothright`, `zoomin`, `circleopen`, `circleclose`
 - `duration`*: seconds (`> 0`, must be shorter than both adjacent clips)
+
+### `timeline[].background_removal` & `overlays[].background_removal` (Modal GPU Stage)
+Green-screen-free temporally-consistent video matting via RobustVideoMatting:
+- `enabled`*: boolean
+- `background`: `transparent` (alpha WebM — default for `overlays[]`), `blur` (portrait bokeh — default for `timeline[]`), or `#RRGGBB` solid studio backdrop
 
 ### `timeline[].lip_sync` (Modal GPU Stage)
 - `enabled`*: boolean
@@ -149,6 +158,11 @@ Picture-in-picture B-roll video or image/logo watermark over the timeline:
 - `opacity`: `0`–`1.0` (default `1.0`)
 - `margin`: `0`–`400` px (default `32`)
 - `source_start`: `>= 0` s (default `0`, in-point for video overlays)
+- `chroma_key`: `{ "color": "#00FF00", "similarity": 0.3, "blend": 0.1 }` — green/blue-screen keying
+- `mask`: `none` (default), `circle` (circular talking-head PiP), `rounded` (rounded card with `corner_radius`: `0`–`500`, default `24`)
+- `fade_in`, `fade_out`: `0`–`30` s alpha fades (works on both video and static PNG overlays)
+- `enter_animation`: `none` (default), `slide_left`, `slide_right`, `slide_up`, `slide_down` (with `animation_duration`: `0.05`–`5.0`, default `0.35` s)
+- `blend_mode`: `normal` (default), `screen`, `multiply`, `overlay`, `lighten`, `darken` (full-canvas RGB blend for light leaks, grain, flares)
 
 ---
 
@@ -161,6 +175,7 @@ Static or timed styled text cards (full CJK + Latin support via Noto fonts):
 - `position`: `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right`
 - `bg_color`, `text_color`: hex strings (e.g. `"#111827"`, `"#FFFFFF"`)
 - `font_size`: integer `16`–`160`
+- `fade_in`, `fade_out`: `0`–`30` s alpha fades on the text card
 
 ---
 

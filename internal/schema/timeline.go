@@ -85,9 +85,14 @@ type ClipSpec struct {
 	ColorGrade    *ColorGradeSpec  `json:"color_grade,omitempty"`
 	Reverse       bool             `json:"reverse,omitempty"`
 	FreezeEnd     float64          `json:"freeze_end,omitempty"`
+	AudioFadeIn   float64          `json:"audio_fade_in,omitempty"`
+	AudioFadeOut  float64          `json:"audio_fade_out,omitempty"`
+	AudioLeadIn   float64          `json:"audio_lead_in,omitempty"`
+	AudioTailOut  float64          `json:"audio_tail_out,omitempty"`
 	AudioEffects  []string         `json:"audio_effects,omitempty"`
-	BlurRegions   []BlurRegionSpec `json:"blur_regions,omitempty"`
-	LipSync       *LipSyncSpec     `json:"lip_sync,omitempty"`
+	BlurRegions       []BlurRegionSpec       `json:"blur_regions,omitempty"`
+	BackgroundRemoval *BackgroundRemovalSpec `json:"background_removal,omitempty"`
+	LipSync           *LipSyncSpec           `json:"lip_sync,omitempty"`
 	TransitionOut *TransitionSpec  `json:"transition_out,omitempty"`
 }
 
@@ -132,6 +137,8 @@ type TextOverlaySpec struct {
 	BgColor   string  `json:"bg_color,omitempty"`
 	TextColor string  `json:"text_color,omitempty"`
 	FontSize  int     `json:"font_size,omitempty"`
+	FadeIn    float64 `json:"fade_in,omitempty"`
+	FadeOut   float64 `json:"fade_out,omitempty"`
 }
 
 type WidgetSpec struct {
@@ -142,17 +149,37 @@ type WidgetSpec struct {
 	Opacity  *float64 `json:"opacity,omitempty"`
 }
 
+type BackgroundRemovalSpec struct {
+	Enabled    bool   `json:"enabled"`
+	Background string `json:"background,omitempty"`
+}
+
+type ChromaKeySpec struct {
+	Color      string   `json:"color,omitempty"`
+	Similarity *float64 `json:"similarity,omitempty"`
+	Blend      *float64 `json:"blend,omitempty"`
+}
+
 type OverlaySpec struct {
-	Source      string   `json:"source"`
-	Start       float64  `json:"start"`
-	End         float64  `json:"end"`
-	Position    string   `json:"position,omitempty"`
-	X           *int     `json:"x,omitempty"`
-	Y           *int     `json:"y,omitempty"`
-	Scale       *float64 `json:"scale,omitempty"`
-	Opacity     *float64 `json:"opacity,omitempty"`
-	Margin      *int     `json:"margin,omitempty"`
-	SourceStart float64  `json:"source_start,omitempty"`
+	Source            string         `json:"source"`
+	Start             float64        `json:"start"`
+	End               float64        `json:"end"`
+	Position          string         `json:"position,omitempty"`
+	X                 *int           `json:"x,omitempty"`
+	Y                 *int           `json:"y,omitempty"`
+	Scale             *float64       `json:"scale,omitempty"`
+	Opacity           *float64       `json:"opacity,omitempty"`
+	Margin            *int           `json:"margin,omitempty"`
+	SourceStart       float64        `json:"source_start,omitempty"`
+	ChromaKey         *ChromaKeySpec `json:"chroma_key,omitempty"`
+	Mask              string         `json:"mask,omitempty"`
+	CornerRadius      *int           `json:"corner_radius,omitempty"`
+	FadeIn            float64        `json:"fade_in,omitempty"`
+	FadeOut           float64        `json:"fade_out,omitempty"`
+	EnterAnimation    string         `json:"enter_animation,omitempty"`
+	AnimationDuration *float64               `json:"animation_duration,omitempty"`
+	BlendMode         string                 `json:"blend_mode,omitempty"`
+	BackgroundRemoval *BackgroundRemovalSpec `json:"background_removal,omitempty"`
 }
 
 type LipSyncSpec struct {

@@ -47,7 +47,8 @@ func IsValidCropSpec(crop string) bool {
 	c := strings.TrimSpace(crop)
 	switch c {
 	case "", "center", "center_9_16", "center_16_9", "center_1_1",
-		"blur_pad", "blur_pad_9_16", "blur_pad_16_9", "blur_pad_1_1":
+		"blur_pad", "blur_pad_9_16", "blur_pad_16_9", "blur_pad_1_1",
+		"auto_reframe", "auto_reframe_9_16", "auto_reframe_16_9", "auto_reframe_1_1":
 		return true
 	}
 	if !customCropPattern.MatchString(c) {
@@ -533,6 +534,44 @@ func ValidateTimeline(
 					}
 				}
 			}
+			if clip.AudioFadeIn < 0 || clip.AudioFadeIn > 30 {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("timeline[%d].audio_fade_in", i),
+					Code:    "INVALID_AUDIO_FADE",
+					Message: fmt.Sprintf("Clip #%d audio_fade_in %.2fs must be between 0 and 30", clipNum, clip.AudioFadeIn),
+				})
+			}
+			if clip.AudioFadeOut < 0 || clip.AudioFadeOut > 30 {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("timeline[%d].audio_fade_out", i),
+					Code:    "INVALID_AUDIO_FADE",
+					Message: fmt.Sprintf("Clip #%d audio_fade_out %.2fs must be between 0 and 30", clipNum, clip.AudioFadeOut),
+				})
+			}
+			if clip.AudioLeadIn < 0 || clip.AudioLeadIn > 10 {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("timeline[%d].audio_lead_in", i),
+					Code:    "INVALID_AUDIO_CUT",
+					Message: fmt.Sprintf("Clip #%d audio_lead_in %.2fs must be between 0 and 10", clipNum, clip.AudioLeadIn),
+				})
+			}
+			if clip.AudioTailOut < 0 || clip.AudioTailOut > 10 {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("timeline[%d].audio_tail_out", i),
+					Code:    "INVALID_AUDIO_CUT",
+					Message: fmt.Sprintf("Clip #%d audio_tail_out %.2fs must be between 0 and 10", clipNum, clip.AudioTailOut),
+				})
+			}
+			if clip.BackgroundRemoval != nil && clip.BackgroundRemoval.Enabled {
+				bg := strings.ToLower(strings.TrimSpace(clip.BackgroundRemoval.Background))
+				if bg != "" && bg != "transparent" && bg != "blur" && !(len(bg) == 7 && hexColorPattern.MatchString(bg)) {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].background_removal.background", i),
+						Code:    "INVALID_BACKGROUND_REMOVAL",
+						Message: fmt.Sprintf("Clip #%d background_removal.background %q must be transparent, blur, or #RRGGBB", clipNum, clip.BackgroundRemoval.Background),
+					})
+				}
+			}
 			if clip.LipSync != nil && clip.LipSync.Enabled {
 				if strings.TrimSpace(clip.LipSync.AudioSource) == "" {
 					errs = append(errs, ValidationError{
@@ -736,6 +775,95 @@ func ValidateTimeline(
 				Message: fmt.Sprintf("overlays[%d].source_start %.2f must be >= 0", i, ov.SourceStart),
 			})
 		}
+		if ov.ChromaKey != nil {
+			ck := ov.ChromaKey
+			if c := strings.TrimSpace(ck.Color); c != "" && (len(c) != 7 || !hexColorPattern.MatchString(c)) {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("overlays[%d].chroma_key.color", i),
+					Code:    "INVALID_CHROMA_KEY",
+					Message: fmt.Sprintf("overlays[%d].chroma_key.color %q must be #RRGGBB", i, ck.Color),
+				})
+			}
+			if ck.Similarity != nil && (*ck.Similarity < 0.01 || *ck.Similarity > 1.0) {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("overlays[%d].chroma_key.similarity", i),
+					Code:    "INVALID_CHROMA_KEY",
+					Message: fmt.Sprintf("overlays[%d].chroma_key.similarity %.2f must be between 0.01 and 1.0", i, *ck.Similarity),
+				})
+			}
+			if ck.Blend != nil && (*ck.Blend < 0 || *ck.Blend > 1.0) {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("overlays[%d].chroma_key.blend", i),
+					Code:    "INVALID_CHROMA_KEY",
+					Message: fmt.Sprintf("overlays[%d].chroma_key.blend %.2f must be between 0 and 1.0", i, *ck.Blend),
+				})
+			}
+		}
+		switch strings.ToLower(strings.TrimSpace(ov.Mask)) {
+		case "", "none", "circle", "rounded":
+		default:
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("overlays[%d].mask", i),
+				Code:    "INVALID_OVERLAY_MASK",
+				Message: fmt.Sprintf("overlays[%d].mask %q must be none, circle, or rounded", i, ov.Mask),
+			})
+		}
+		if ov.CornerRadius != nil && (*ov.CornerRadius < 0 || *ov.CornerRadius > 500) {
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("overlays[%d].corner_radius", i),
+				Code:    "INVALID_OVERLAY_MASK",
+				Message: fmt.Sprintf("overlays[%d].corner_radius %d must be between 0 and 500", i, *ov.CornerRadius),
+			})
+		}
+		if ov.FadeIn < 0 || ov.FadeIn > 30 {
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("overlays[%d].fade_in", i),
+				Code:    "INVALID_OVERLAY_FADE",
+				Message: fmt.Sprintf("overlays[%d].fade_in %.2fs must be between 0 and 30", i, ov.FadeIn),
+			})
+		}
+		if ov.FadeOut < 0 || ov.FadeOut > 30 {
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("overlays[%d].fade_out", i),
+				Code:    "INVALID_OVERLAY_FADE",
+				Message: fmt.Sprintf("overlays[%d].fade_out %.2fs must be between 0 and 30", i, ov.FadeOut),
+			})
+		}
+		switch strings.ToLower(strings.TrimSpace(ov.EnterAnimation)) {
+		case "", "none", "slide_left", "slide_right", "slide_up", "slide_down":
+		default:
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("overlays[%d].enter_animation", i),
+				Code:    "INVALID_OVERLAY_ANIMATION",
+				Message: fmt.Sprintf("overlays[%d].enter_animation %q is unsupported", i, ov.EnterAnimation),
+			})
+		}
+		if ov.AnimationDuration != nil && (*ov.AnimationDuration < 0.05 || *ov.AnimationDuration > 5.0) {
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("overlays[%d].animation_duration", i),
+				Code:    "INVALID_OVERLAY_ANIMATION",
+				Message: fmt.Sprintf("overlays[%d].animation_duration %.2fs must be between 0.05 and 5.0", i, *ov.AnimationDuration),
+			})
+		}
+		switch strings.ToLower(strings.TrimSpace(ov.BlendMode)) {
+		case "", "normal", "screen", "multiply", "overlay", "lighten", "darken":
+		default:
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("overlays[%d].blend_mode", i),
+				Code:    "INVALID_OVERLAY_BLEND_MODE",
+				Message: fmt.Sprintf("overlays[%d].blend_mode %q must be normal, screen, multiply, overlay, lighten, or darken", i, ov.BlendMode),
+			})
+		}
+		if ov.BackgroundRemoval != nil && ov.BackgroundRemoval.Enabled {
+			bg := strings.ToLower(strings.TrimSpace(ov.BackgroundRemoval.Background))
+			if bg != "" && bg != "transparent" && bg != "blur" && !(len(bg) == 7 && hexColorPattern.MatchString(bg)) {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("overlays[%d].background_removal.background", i),
+					Code:    "INVALID_BACKGROUND_REMOVAL",
+					Message: fmt.Sprintf("overlays[%d].background_removal.background %q must be transparent, blur, or #RRGGBB", i, ov.BackgroundRemoval.Background),
+				})
+			}
+		}
 	}
 
 	// 3c. Validate text overlays (title cards / lower thirds / CTA banners).
@@ -743,6 +871,20 @@ func ValidateTimeline(
 		errs = append(errs, tooMany("text_overlays", len(spec.TextOverlays), MaxTextOverlays))
 	}
 	for i, to := range spec.TextOverlays {
+		if to.FadeIn < 0 || to.FadeIn > 30 {
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("text_overlays[%d].fade_in", i),
+				Code:    "INVALID_TEXT_FADE",
+				Message: fmt.Sprintf("text_overlays[%d].fade_in %.2fs must be between 0 and 30", i, to.FadeIn),
+			})
+		}
+		if to.FadeOut < 0 || to.FadeOut > 30 {
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("text_overlays[%d].fade_out", i),
+				Code:    "INVALID_TEXT_FADE",
+				Message: fmt.Sprintf("text_overlays[%d].fade_out %.2fs must be between 0 and 30", i, to.FadeOut),
+			})
+		}
 		if strings.TrimSpace(to.Text) == "" {
 			errs = append(errs, ValidationError{
 				Field:   fmt.Sprintf("text_overlays[%d].text", i),
@@ -1041,6 +1183,17 @@ func HasGPUStage(spec *TimelineSpec) bool {
 	}
 	for _, clip := range spec.Timeline {
 		if clip.LipSync != nil && clip.LipSync.Enabled {
+			return true
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(clip.Crop)), "auto_reframe") {
+			return true
+		}
+		if clip.BackgroundRemoval != nil && clip.BackgroundRemoval.Enabled {
+			return true
+		}
+	}
+	for _, ov := range spec.Overlays {
+		if ov.BackgroundRemoval != nil && ov.BackgroundRemoval.Enabled {
 			return true
 		}
 	}

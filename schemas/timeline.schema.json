@@ -228,8 +228,8 @@
           },
           "crop": {
             "type": "string",
-            "description": "Preset (center = center-crop to the output aspect, center_9_16, center_16_9, center_1_1, blur_pad, blur_pad_9_16, blur_pad_16_9, blur_pad_1_1) or numeric w:h[:x:y] in source pixels.",
-            "pattern": "^(center|center_9_16|center_16_9|center_1_1|blur_pad|blur_pad_9_16|blur_pad_16_9|blur_pad_1_1|\\d{1,5}:\\d{1,5}(:\\d{1,5}:\\d{1,5})?)?$"
+            "description": "Preset (center, center_9_16, center_16_9, center_1_1, blur_pad, blur_pad_9_16, blur_pad_16_9, blur_pad_1_1, auto_reframe, auto_reframe_9_16, auto_reframe_16_9, auto_reframe_1_1) or numeric w:h[:x:y] in source pixels.",
+            "pattern": "^(center|center_9_16|center_16_9|center_1_1|blur_pad|blur_pad_9_16|blur_pad_16_9|blur_pad_1_1|auto_reframe|auto_reframe_9_16|auto_reframe_16_9|auto_reframe_1_1|\\d{1,5}:\\d{1,5}(:\\d{1,5}:\\d{1,5})?)?$"
           },
           "speed": {
             "type": "number",
@@ -324,6 +324,34 @@
             "maximum": 15,
             "default": 0
           },
+          "audio_fade_in": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30,
+            "default": 0,
+            "description": "Per-clip audio fade-in duration in seconds."
+          },
+          "audio_fade_out": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30,
+            "default": 0,
+            "description": "Per-clip audio fade-out duration in seconds."
+          },
+          "audio_lead_in": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10,
+            "default": 0,
+            "description": "J-Cut: start this clip's audio N seconds before its video cut (pulls from max(0, start - audio_lead_in))."
+          },
+          "audio_tail_out": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10,
+            "default": 0,
+            "description": "L-Cut: extend this clip's audio N seconds past its video cut (pulls up to end + audio_tail_out)."
+          },
           "audio_effects": {
             "type": "array",
             "items": {
@@ -387,6 +415,25 @@
               }
             },
             "maxItems": 8
+          },
+          "background_removal": {
+            "type": "object",
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false,
+            "description": "Modal GPU RobustVideoMatting green-screen-free background removal.",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "background": {
+                "type": "string",
+                "description": "transparent, blur (portrait bokeh), or solid #RRGGBB hex color.",
+                "pattern": "^(transparent|blur|#[0-9A-Fa-f]{6})$",
+                "default": "blur"
+              }
+            }
           },
           "lip_sync": {
             "type": "object",
@@ -572,6 +619,111 @@
             "type": "number",
             "minimum": 0,
             "default": 0
+          },
+          "chroma_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Green/blue-screen chroma keying on the overlay before compositing.",
+            "properties": {
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "default": "#00FF00"
+              },
+              "similarity": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1.0,
+                "default": 0.3
+              },
+              "blend": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1.0,
+                "default": 0.1
+              }
+            }
+          },
+          "mask": {
+            "type": "string",
+            "enum": [
+              "none",
+              "circle",
+              "rounded"
+            ],
+            "default": "none",
+            "description": "Shape alpha mask applied to the overlay (e.g. circle for talking-head PiP, rounded for cards)."
+          },
+          "corner_radius": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 500,
+            "default": 24,
+            "description": "Corner radius in pixels when mask is rounded."
+          },
+          "fade_in": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30,
+            "default": 0,
+            "description": "Alpha fade-in duration in seconds."
+          },
+          "fade_out": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30,
+            "default": 0,
+            "description": "Alpha fade-out duration in seconds."
+          },
+          "enter_animation": {
+            "type": "string",
+            "enum": [
+              "none",
+              "slide_left",
+              "slide_right",
+              "slide_up",
+              "slide_down"
+            ],
+            "default": "none",
+            "description": "Smooth ease-out entrance motion for the overlay."
+          },
+          "animation_duration": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 5.0,
+            "default": 0.35,
+            "description": "Duration in seconds of enter_animation."
+          },
+          "blend_mode": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "screen",
+              "multiply",
+              "overlay",
+              "lighten",
+              "darken"
+            ],
+            "default": "normal",
+            "description": "Compositing blend mode (screen/multiply/overlay/lighten/darken for light leaks, grain, flares)."
+          },
+          "background_removal": {
+            "type": "object",
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false,
+            "description": "Modal GPU RobustVideoMatting background removal (defaults to transparent alpha WebM for overlays).",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "background": {
+                "type": "string",
+                "pattern": "^(transparent|blur|#[0-9A-Fa-f]{6})$",
+                "default": "transparent"
+              }
+            }
           }
         },
         "allOf": [
@@ -659,6 +811,18 @@
             "type": "integer",
             "minimum": 16,
             "maximum": 160
+          },
+          "fade_in": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30,
+            "default": 0
+          },
+          "fade_out": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30,
+            "default": 0
           }
         }
       },
