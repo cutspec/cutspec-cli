@@ -926,14 +926,42 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": [
-          "source"
-        ],
         "additionalProperties": false,
+        "anyOf": [
+          { "required": ["source"] },
+          { "required": ["tts"] }
+        ],
         "properties": {
           "source": {
             "type": "string",
             "minLength": 1
+          },
+          "tts": {
+            "type": "object",
+            "required": ["text"],
+            "additionalProperties": false,
+            "description": "Inline TTS voiceover synthesis (Fish Audio or OpenAI-compatible /audio/speech). Synthesized automatically before mixing.",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10000
+              },
+              "provider": {
+                "type": "string",
+                "enum": ["auto", "fish_audio", "openai_compat"],
+                "default": "auto"
+              },
+              "voice": { "type": "string" },
+              "model": { "type": "string" },
+              "speed": { "type": "number", "minimum": 0.5, "maximum": 2.0, "default": 1.0 },
+              "instructions": { "type": "string", "maxLength": 1000 },
+              "reference_source": {
+                "type": "string",
+                "description": "Optional source alias from top-level sources for Fish Audio zero-shot voice cloning."
+              },
+              "reference_text": { "type": "string" }
+            }
           },
           "volume": {
             "type": "number",

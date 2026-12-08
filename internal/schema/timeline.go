@@ -208,15 +208,27 @@ type TransitionSpec struct {
 	Duration float64 `json:"duration"`
 }
 
+type AudioTTSSpec struct {
+	Text            string  `json:"text"`
+	Provider        string  `json:"provider,omitempty"`         // auto | fish_audio | openai_compat
+	Voice           string  `json:"voice,omitempty"`            // preset voice or Fish Audio reference_id
+	Model           string  `json:"model,omitempty"`            // model override
+	Speed           float64 `json:"speed,omitempty"`            // 0.5 - 2.0
+	Instructions    string  `json:"instructions,omitempty"`     // optional delivery instructions (openai_compat)
+	ReferenceSource string  `json:"reference_source,omitempty"` // optional source key for zero-shot voice cloning (fish_audio)
+	ReferenceText   string  `json:"reference_text,omitempty"`   // optional transcript of reference_source
+}
+
 type AudioOverlay struct {
-	Source      string   `json:"source"`
-	Volume      *float64 `json:"volume,omitempty"`
-	FitDuration string   `json:"fit_duration,omitempty"`
-	Loop        bool     `json:"loop,omitempty"`
-	StartAt     float64  `json:"start_at,omitempty"`
-	FadeIn      float64  `json:"fade_in,omitempty"`
-	FadeOut     float64  `json:"fade_out,omitempty"`
-	Ducking     bool     `json:"ducking,omitempty"`
+	Source      string        `json:"source,omitempty"`
+	TTS         *AudioTTSSpec `json:"tts,omitempty"`
+	Volume      *float64      `json:"volume,omitempty"`
+	FitDuration string        `json:"fit_duration,omitempty"`
+	Loop        bool          `json:"loop,omitempty"`
+	StartAt     float64       `json:"start_at,omitempty"`
+	FadeIn      float64       `json:"fade_in,omitempty"`
+	FadeOut     float64       `json:"fade_out,omitempty"`
+	Ducking     bool          `json:"ducking,omitempty"`
 }
 
 type CaptionsSpec struct {

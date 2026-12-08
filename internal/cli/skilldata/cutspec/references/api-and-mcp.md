@@ -46,6 +46,9 @@ cutspec silences clip.mp4 --noise-db -35 --min-duration 0.5 --json
 cutspec contact-sheet clip.mp4 --interval 2 --columns 4 --rows 3 -o sheet.jpg --json
 cutspec transcript clip.mp4 --language en --json
 
+# TTS Voiceover Synthesis (Fish Audio + OpenAI-compatible /audio/speech) -> asset://...
+cutspec tts "Hello from CutSpec" [--provider auto|fish_audio|openai_compat] [--voice ...] [--speed 1.0] [--ref-audio sample.wav] [-o voice.mp3] --json
+
 # Schema & Validation (validate --remote always runs fast offline check with enum hints first)
 cutspec schema [--enums | --section <name>]
 cutspec validate timeline.json --json
@@ -68,6 +71,7 @@ cutspec jobs --limit 20 --json
 4. `detect_silences` — Detect silent spans (`source`, `noise_db`, `min_duration`). 0 credits.
 5. `extract_contact_sheet` — Generate tiled JPEG contact sheet (`source`, `interval_sec`, `columns`, `rows`). 0 credits.
 6. `get_transcript` — Word-level ASR transcript (`source`, optional `language`). 0 credits.
+7. `generate_tts` — Synthesize speech via Fish Audio (supports zero-shot voice cloning) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri` + `duration_sec`.
 7. `get_timeline_schema` — Fetch canonical `timeline.schema.json`.
 8. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
 9. `get_render_status` — Poll job status, progress, `actual_credits`, `output_url`, `thumbnail_url` (`job_id`).
@@ -92,6 +96,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | `POST /v1/media/silences` | Detect silent intervals | `{"source", "noise_db": -35, "min_duration": 0.5}` |
 | `POST /v1/media/contact-sheet` | Extract keyframe grid | `{"source", "interval_sec": 2, "columns": 4, "rows": 3}` |
 | `POST /v1/media/transcript` | Word-level ASR transcript | `{"source", "language": "en"}` |
+| `POST /v1/media/tts` | Synthesize TTS voiceover -> `asset://...` | `{"text", "provider": "auto|fish_audio|openai_compat", "voice", "model", "speed", "format", "reference_audio"}` |
 | `POST /v1/renders/validate` | Dry-run validate + estimate | Raw Timeline JSON body; returns `valid`, `estimated_credits`, `has_gpu_stage`, `errors` |
 | `POST /v1/renders` | Submit async render (`202`) | Raw Timeline JSON body + `Idempotency-Key` header |
 | `GET /v1/renders` | List recent render jobs | Workspace-scoped |

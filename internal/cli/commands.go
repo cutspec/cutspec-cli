@@ -50,6 +50,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = cmdContactSheet(ctx, rest, stdout, stderr)
 	case "transcript":
 		err = cmdTranscript(ctx, rest, stdout, stderr)
+	case "tts":
+		err = cmdTTS(ctx, rest, stdin, stdout, stderr)
 	case "schema":
 		err = cmdSchema(ctx, rest, stdout, stderr)
 	case "validate":
@@ -92,6 +94,7 @@ Commands:
   silences        Detect silent intervals in media (0 credits)
   contact-sheet   Extract tiled JPEG contact sheet (0 credits)
   transcript      Transcribe speech with word-level timestamps (0 credits)
+  tts             Synthesize speech audio (Fish Audio / OpenAI-compatible) -> asset://...
   schema          Print canonical Timeline JSON Schema
   validate        Validate Timeline JSON (offline by default, or --remote for credit estimate)
   render          Submit declarative Timeline JSON (--wait, -o out.mp4, --thumb cover.jpg)
@@ -572,6 +575,113 @@ func cmdTranscript(ctx context.Context, args []string, stdout, stderr io.Writer)
 		raw = injectJSONField(raw, "asset_uri", src)
 	}
 	return writePrettyJSON(stdout, raw)
+}
+
+// --- tts ---
+
+func cmdTTS(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("tts", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	provider := fs.String("provider", "auto", "TTS provider: auto, fish_audio, or openai_compat")
+	voice := fs.String("voice", "", "Voice preset name or Fish Audio reference_id")
+	model := fs.String("model", "", "Optional TTS model override")
+	speed := fs.Float64("speed", 1.0, "Speaking speed (0.5-2.0)")
+	format := fs.String("format", "mp3", "Audio format: mp3 or wav")
+	instructions := fs.String("instructions", "", "Optional delivery style instructions (openai_compat)")
+	refAudio := fs.String("ref-audio", "", "Optional local file, asset://, or https:// reference audio for voice cloning (fish_audio)")
+	refText := fs.String("ref-text", "", "Optional transcript of --ref-audio")
+	textFile := fs.String("file", "", "Read text script from file (or - for stdin)")
+	outPath := fs.String("o", "", "Download synthesized audio to local file")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	apiURL := fs.String("api-url", "", "Override API base URL")
+	apiKey := fs.String("api-key", "", "Override API key")
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+
+	var text string
+	if strings.TrimSpace(*textFile) != "" {
+		b, rerr := readInputJSON(*textFile, stdin)
+		if rerr != nil {
+			return rerr
+		}
+		text = strings.TrimSpace(string(b))
+	} else if len(pos) > 0 {
+		if pos[0] == "-" {
+			b, rerr := io.ReadAll(io.LimitReader(stdin, 1<<20))
+			if rerr != nil {
+				return rerr
+			}
+			text = strings.TrimSpace(string(b))
+		} else {
+			text = strings.TrimSpace(strings.Join(pos, " "))
+		}
+	}
+	if text == "" {
+		return errors.New("usage: cutspec tts [--provider auto|fish_audio|openai_compat] [--voice ...] [--model ...] [--speed 1.0] [--format mp3|wav] [--ref-audio clip.wav] [-o out.mp3] [--json] <text | - | --file script.txt>")
+	}
+
+	client, err := newClientFromFlags(*apiURL, *apiKey)
+	if err != nil {
+		return err
+	}
+	payload := map[string]any{
+		"text":     text,
+		"provider": strings.TrimSpace(*provider),
+		"speed":    *speed,
+		"format":   strings.TrimSpace(*format),
+	}
+	if strings.TrimSpace(*voice) != "" {
+		payload["voice"] = strings.TrimSpace(*voice)
+	}
+	if strings.TrimSpace(*model) != "" {
+		payload["model"] = strings.TrimSpace(*model)
+	}
+	if strings.TrimSpace(*instructions) != "" {
+		payload["instructions"] = strings.TrimSpace(*instructions)
+	}
+	if strings.TrimSpace(*refAudio) != "" {
+		refURI, _, rerr := resolveSource(ctx, client, *refAudio, stderr, *asJSON)
+		if rerr != nil {
+			return rerr
+		}
+		payload["reference_audio"] = refURI
+	}
+	if strings.TrimSpace(*refText) != "" {
+		payload["reference_text"] = strings.TrimSpace(*refText)
+	}
+
+	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/media/tts", payload, nil, true)
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		AssetURI    string  `json:"asset_uri"`
+		DownloadURL string  `json:"download_url"`
+		Provider    string  `json:"provider"`
+		Model       string  `json:"model"`
+		Voice       string  `json:"voice"`
+		DurationSec float64 `json:"duration_sec"`
+		SizeBytes   int64   `json:"size_bytes"`
+	}
+	_ = json.Unmarshal(raw, &resp)
+
+	if *outPath != "" && resp.DownloadURL != "" {
+		n, derr := client.DownloadFile(ctx, resp.DownloadURL, *outPath)
+		if derr != nil {
+			return derr
+		}
+		if !*asJSON {
+			fmt.Fprintf(stderr, "saved tts audio (%d bytes) -> %s\n", n, *outPath)
+		}
+	}
+	if *asJSON {
+		return writePrettyJSON(stdout, raw)
+	}
+	fmt.Fprintf(stdout, "%s  provider=%s  model=%s  duration=%.2fs  size=%d B\n",
+		resp.AssetURI, resp.Provider, resp.Model, resp.DurationSec, resp.SizeBytes)
+	return nil
 }
 
 // --- schema ---

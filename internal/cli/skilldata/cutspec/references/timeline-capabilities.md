@@ -200,6 +200,7 @@ Background music or sound effects mixed under the main audio:
 - `start_at`: number `>= 0` (timeline start time in seconds)
 - `fade_in`, `fade_out`: seconds (`>= 0`)
 - `ducking`: boolean (default `false`) — automatically lowers BGM volume when main track speech is active
+- `tts`: optional inline TTS voiceover object (when provided, `source` may be omitted): `{ "text": "...", "provider": "auto|fish_audio|openai_compat", "voice": "...", "model": "...", "speed": 1.0, "instructions": "...", "reference_source": "<source alias>", "reference_text": "..." }`. With `fish_audio` (`s3-pro` default), `text` supports open-domain `[bracket]` cues (`[excited]`, `[chuckle]`, `[sigh]`, `[whispering]`, `[emphasis]`) and scoped `<tag>...</tag>` wrappers (`<whisper>...</whisper>`, `<emphasis>...</emphasis>`).
 
 ---
 
@@ -234,3 +235,34 @@ Generate a native lip-synced 24fps talking-head video **with synchronized speech
 - `seed`: optional non-negative integer for deterministic generation
 - **Duration & billing**: up to `12.0s` per clip (automatically snapped to MiniMax-H3 valid frame lengths `n % 17 == 5`, `39`–`243` frames at `24 fps`, e.g., `5.17s = 124f`, `8.0s = 192f`, `10.1s = 243f`); billed at **15 credits/sec** + base render.
 - **Composability**: runs before `auto_reframe`, `background_removal`, `frame_interpolation` (RIFE), `captions`, `overlays`, `audio_overlay` (BGM ducking), and `loudnorm`, so a generated digital human can be matted onto slides, reframed to 9:16, interpolated to 60fps, and captioned in a single Timeline JSON.
+
+---
+
+## 12. TTS Voiceover & Fish Audio `s3-pro` Emotion / Scoped Tags
+
+Available via `POST /v1/media/tts`, CLI `cutspec tts`, MCP `generate_tts`, or inline `audio_overlay[].tts`:
+- **Providers**:
+  - `fish_audio` (default model: **`s3-pro`**) — multilingual (ZH/EN/JA/KO+), supports zero-shot voice cloning (`reference_audio` / `reference_source`) and inline emotion/prosody direction.
+  - `openai_compat` — standard `POST /audio/speech` (works with GateMux `qwen-audio-3.0-tts-plus`, OpenAI `gpt-4o-mini-tts`, DashScope, etc.; supports `instructions`).
+  - `auto` (default) — picks `TTS_DEFAULT_PROVIDER`, then `fish_audio`, then `openai_compat`.
+
+### Available Voices (`voice` parameter)
+
+| Provider | How `voice` Works | Built-in / Common Options |
+| :--- | :--- | :--- |
+| **`fish_audio`** (`s3-pro`) | Accepts any 32-char Fish Audio `reference_id` from [fish.audio/discovery](https://fish.audio/discovery), or omit to use server default `FISH_AUDIO_VOICE_ID`. For custom voices, pass `reference_audio` (10s sample) for zero-shot cloning. | Server default (`""`), any Fish Audio `reference_id`, or zero-shot `reference_audio` |
+| **`openai_compat`** (OpenAI `gpt-4o-mini-tts` / `tts-1`) | Standard OpenAI voice name (omit to use server default `TTS_VOICE`). | `alloy` (default), `ash`, `ballad`, `coral`, `echo`, `fable`, `onyx`, `nova`, `sage`, `shimmer`, `verse`, `marin`, `cedar` |
+| **`openai_compat`** (Qwen3-TTS / CosyVoice via GateMux or DashScope) | Provider voice ID (omit to use server default `TTS_VOICE`). | e.g. `longyuejinxiu`, `longxiaochun`, `longwan`, `longcheng`, `longshu`, `Cherry`, `Ethan`, `Serena`, `Chelsie` |
+
+### Fish Audio `s3-pro` Inline Direction Syntax (embedded in `text`)
+
+> Do **not** use legacy `s1` parentheses like `(happy)` — `s3-pro` uses **square brackets `[...]`** and **scoped `<tag>...</tag>`** pairs.
+
+| Category | Syntax | Examples |
+| :--- | :--- | :--- |
+| **Emotions (open-domain `[...]`)** | Place before sentence or word where shift begins | `[happy]`, `[sad]`, `[angry]`, `[excited]`, `[calm]`, `[confident]`, `[nervous]`, `[surprised]`, `[curious]`, `[sarcastic]` |
+| **Tone & Delivery (`[...]`)** | Natural-language acting direction | `[whispering]`, `[soft voice]`, `[emphasis]`, `[professional broadcast tone]`, `[choked up, crying quietly]`, `[laughing nervously while trying to keep composure]` |
+| **Paralinguistic / Sound Cues (`[...]`)** | Mid-sentence reactions & breath effects | `[chuckle]`, `[laugh]`, `[sigh]`, `[voice breaking]`, `[audience laughing]` |
+| **Scoped Wrappers (`<tag>...</tag>`)** | `s3-pro` / `drama-3` only — restricts effect strictly to wrapped words | `<whisper>Go on without me.</whisper>`, `<emphasis>只激活 3.8B 参数</emphasis>就能扛住 100 万上下文` |
+
+- **Placement tip**: Inline `[...]` cues shift delivery from that exact point onward (supporting mid-sentence pivots like `"The food scene is unreal. [sigh] But the rent..."`). Use `<whisper>...</whisper>` or `<emphasis>...</emphasis>` when you want the effect to stop cleanly right after the target phrase.

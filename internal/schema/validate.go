@@ -1039,7 +1039,39 @@ func ValidateTimeline(
 		errs = append(errs, tooMany("audio_overlay", len(spec.AudioOverlay), MaxAudioOverlays))
 	}
 	for i, ao := range spec.AudioOverlay {
-		if _, ok := spec.Sources[ao.Source]; !ok {
+		if ao.TTS != nil {
+			if strings.TrimSpace(ao.TTS.Text) == "" {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("audio_overlay[%d].tts.text", i),
+					Code:    "TTS_TEXT_REQUIRED",
+					Message: fmt.Sprintf("audio_overlay #%d tts.text must not be empty", i+1),
+				})
+			}
+			prov := strings.ToLower(strings.TrimSpace(ao.TTS.Provider))
+			if prov != "" && prov != "auto" && prov != "fish_audio" && prov != "openai_compat" {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("audio_overlay[%d].tts.provider", i),
+					Code:    "INVALID_TTS_PROVIDER",
+					Message: fmt.Sprintf("audio_overlay #%d tts.provider %q must be auto, fish_audio, or openai_compat", i+1, ao.TTS.Provider),
+				})
+			}
+			if ao.TTS.Speed != 0 && (ao.TTS.Speed < 0.5 || ao.TTS.Speed > 2.0) {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("audio_overlay[%d].tts.speed", i),
+					Code:    "INVALID_TTS_SPEED",
+					Message: fmt.Sprintf("audio_overlay #%d tts.speed %.2f must be between 0.5 and 2.0", i+1, ao.TTS.Speed),
+				})
+			}
+			if ref := strings.TrimSpace(ao.TTS.ReferenceSource); ref != "" {
+				if _, ok := spec.Sources[ref]; !ok {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("audio_overlay[%d].tts.reference_source", i),
+						Code:    "UNKNOWN_SOURCE",
+						Message: fmt.Sprintf("audio_overlay #%d tts.reference_source references unknown source %q", i+1, ref),
+					})
+				}
+			}
+		} else if _, ok := spec.Sources[ao.Source]; !ok {
 			errs = append(errs, ValidationError{
 				Field:   fmt.Sprintf("audio_overlay[%d].source", i),
 				Code:    "UNKNOWN_SOURCE",
