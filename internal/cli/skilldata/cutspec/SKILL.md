@@ -12,23 +12,23 @@ CutSpec renders videos from a **declarative Timeline JSON** specification via th
 Follow this sequence for every editing request:
 
 1. **Ingest media (`asset://ast_...` or public `https://` URL)**
-   - **CLI (`cutspec`)**: Run `cutspec upload raw.mp4 --json` (computes SHA-256, instant dedupe + Direct-to-R2). `inspect`/`silences`/`contact-sheet`/`transcript` also auto-upload local file paths.
-   - **Local stdio MCP (`@cutspec/mcp`)**: Call `upload_media` with local file paths (SHA-256 instant dedupe + Direct-to-R2).
+   - **CLI (`cutspec`)**: Check connectivity + key in one step with `cutspec auth status --verify`. Run `cutspec upload raw.mp4 --json` (SHA-256 instant dedupe + Direct-to-R2). `silences`/`contact-sheet`/`transcript` (and `inspect --remote`) auto-upload local files and include `asset_uri` in JSON output so you never need to upload the same file twice.
+   - **Local stdio MCP (`@cutspec/mcp`)**: Call `upload_local_media` with local file paths (SHA-256 instant dedupe + Direct-to-R2).
    - **Remote HTTP MCP (`https://api.cutspec.dev/mcp`)**: Never pass local disk paths. If the user has no public URL, call `create_upload_link`, give them the browser URL, and poll `get_upload_status` until `COMPLETED` to get `asset://ast_...`.
    - **HTTP REST**: `POST /v1/uploads/init` -> `PUT` presigned R2 URL -> `POST /v1/uploads/{asset_id}/complete`.
 2. **Perceive before editing (0 Credits)**
-   - Call `inspect_media` (CLI: `cutspec inspect <src> --json`) on every source first to learn exact `duration_sec`, `width`/`height`, `fps`, `has_audio`, and `is_hdr`. Never guess clip `end` timestamps beyond source duration.
+   - Call `inspect_media` (CLI: `cutspec inspect <src> --json`) on every source first to learn exact `duration_sec`, `width`/`height`, `fps`, `has_audio`, and `is_hdr`. On local files, CLI `inspect` runs local `ffprobe` by default (0 upload, 0 dirty assets; pass `--remote` to force cloud probe). Never guess clip `end` timestamps beyond source duration.
    - Call `detect_silences` (CLI: `cutspec silences <src> --json`) when removing dead air / jump-cutting talking heads.
    - Call `extract_contact_sheet` (CLI: `cutspec contact-sheet <src> -o sheet.jpg --json`) when you need to visually inspect scenes, pick thumbnails, or place `blur_regions` / `overlays`.
    - Call `get_transcript` (CLI: `cutspec transcript <src> --json`) when cutting by spoken words or generating word-level captions.
 3. **Compose Declarative Timeline JSON**
-   - Call `get_timeline_schema` (CLI: `cutspec schema`, REST: `GET /v1/schema`) whenever you need to verify exact field names.
+   - Call `get_timeline_schema` (CLI: `cutspec schema --enums` for a compact enum map, `cutspec schema --section <name>` for a single section, or `cutspec schema` for the full schema; REST: `GET /v1/schema`) whenever you need to verify exact field names.
    - Prefer pure-CPU primitives (fast, low credits). Enable GPU stages (`frame_interpolation`, `lip_sync`) only when explicitly needed.
 4. **Validate & Submit (Charge-Safe)**
-   - Pre-flight offline with `cutspec validate timeline.json` or remotely (`cutspec validate timeline.json --remote` / `POST /v1/renders/validate`) to catch schema errors and inspect `estimated_credits` before charging.
+   - Pre-flight with `cutspec validate timeline.json --remote` (runs fast offline validation with enum hints first and only calls `POST /v1/renders/validate` for `estimated_credits` once offline checks pass).
    - Always pass an `Idempotency-Key` (CLI `cutspec render` auto-generates one; pass `idempotency_key` in MCP `render_video`) so retries never double-charge.
 5. **Poll & Deliver**
-   - **CLI**: `cutspec render timeline.json --wait -o out.mp4 --thumb cover.jpg --json` handles submit, polling, and downloading in one step.
+   - **CLI**: `cutspec render timeline.json --wait -o out.mp4 --thumb cover.jpg` handles submit, polling, downloading, and prints `job_id`, `actual_credits`, per-stage timings, and local output media specs in one step (no need to follow up with `jobs`, `status`, or `inspect`).
    - **MCP / REST**: Poll `get_render_status` or `GET /v1/renders/{id}` until `COMPLETED` or `FAILED`.
    - Return `output_url` (and `thumbnail_url` if enabled) or the downloaded local file. If a job `FAILED`, reserved credits are automatically refunded 100%—read `error_code`/`error_message`, fix the spec, and resubmit with a **new** `Idempotency-Key`.
 

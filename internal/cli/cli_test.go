@@ -148,6 +148,7 @@ func TestUploadAndRenderWaitDownload(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	t.Setenv("HOME", tmp)
 	t.Setenv("CUTSPEC_API_URL", srv.URL)
 	t.Setenv("CUTSPEC_API_KEY", "cs_live_testkey12345678")
 
@@ -207,5 +208,108 @@ func TestSkillAddAndList(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "SKILL.md") || !strings.Contains(out.String(), "references/recipes.md") {
 		t.Fatalf("unexpected skill list output: %s", out.String())
+	}
+}
+
+func TestSchemaSectionAndEnums(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := Run(context.Background(), []string{"schema", "--enums"}, nil, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("schema --enums exit=%d err=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "fit_duration") || !strings.Contains(out.String(), "trim") {
+		t.Fatalf("expected fit_duration enum in output, got: %s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	code = Run(context.Background(), []string{"schema", "--section", "output"}, nil, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("schema --section output exit=%d err=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"output"`) || !strings.Contains(out.String(), "resolution") {
+		t.Fatalf("unexpected schema --section output: %s", out.String())
+	}
+}
+
+func TestValidateRemoteFailsFastLocallyWithEnumHint(t *testing.T) {
+	var remoteCalled atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteCalled.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CUTSPEC_API_URL", srv.URL)
+	t.Setenv("CUTSPEC_API_KEY", "cs_live_testkey12345678")
+
+	// fit_duration passed as bool instead of string -> offline fail-fast with enum hint, 0 remote calls.
+	badSpec := `{"output":{"format":"mp4","resolution":"1080x1920","fps":30},"sources":{"a":"asset://ast_1","bgm":"asset://ast_2"},"timeline":[{"source":"a","start":0,"end":2}],"audio_overlay":[{"source":"bgm","fit_duration":true}]}`
+	var out, errBuf bytes.Buffer
+	code := Run(context.Background(), []string{"validate", "--remote", "-"}, strings.NewReader(badSpec), &out, &errBuf)
+	if code == 0 {
+		t.Fatalf("expected validation failure, got exit 0")
+	}
+	if remoteCalled.Load() != 0 {
+		t.Fatalf("expected 0 remote calls when offline validation fails, got %d", remoteCalled.Load())
+	}
+	if !strings.Contains(out.String(), "allowed values") || !strings.Contains(out.String(), "trim") {
+		t.Fatalf("expected enum hint in error output, got: %s", out.String())
+	}
+}
+
+func TestAuthStatusVerifyAndInspectAssetURI(t *testing.T) {
+	tmp := t.TempDir()
+	sample := filepath.Join(tmp, "clip.bin")
+	if err := os.WriteFile(sample, []byte("not-a-real-video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assets":
+			_ = json.NewEncoder(w).Encode(map[string]any{"assets": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/uploads/init":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"instant_hit": true,
+				"asset_id":    "ast_hit123",
+				"asset_uri":   "asset://ast_hit123",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/media/inspect":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"duration_sec": 12.5,
+				"width":        1920,
+				"height":       1080,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("HOME", tmp)
+	t.Setenv("CUTSPEC_API_URL", srv.URL)
+	t.Setenv("CUTSPEC_API_KEY", "cs_live_testkey12345678")
+
+	var out, errBuf bytes.Buffer
+	code := Run(context.Background(), []string{"auth", "status", "--verify", "--json"}, nil, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("auth status --verify exit=%d err=%s out=%s", code, errBuf.String(), out.String())
+	}
+	if !strings.Contains(out.String(), `"verified": true`) {
+		t.Fatalf("expected verified: true, got: %s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	code = Run(context.Background(), []string{"inspect", "--remote", "--json", sample}, nil, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("inspect --remote exit=%d err=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"asset_uri": "asset://ast_hit123"`) {
+		t.Fatalf("expected injected asset_uri in remote inspect output, got: %s", out.String())
 	}
 }

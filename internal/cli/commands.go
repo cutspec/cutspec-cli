@@ -37,7 +37,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintf(stdout, "cutspec %s\n", Version)
 		return 0
 	case "auth":
-		err = cmdAuth(rest, stdout, stderr)
+		err = cmdAuth(ctx, rest, stdout, stderr)
 	case "upload":
 		err = cmdUpload(ctx, rest, stdout, stderr)
 	case "assets":
@@ -124,13 +124,14 @@ func newClientFromFlags(apiURL, apiKey string) (*Client, error) {
 
 // resolveSource accepts an asset:// URI, an https:// URL, or an existing local file path
 // (automatically uploading local files via Direct-to-R2).
-func resolveSource(ctx context.Context, client *Client, src string, stderr io.Writer, quiet bool) (string, error) {
+// Returns (resolvedURI, wasUploaded, error).
+func resolveSource(ctx context.Context, client *Client, src string, stderr io.Writer, quiet bool) (string, bool, error) {
 	src = strings.TrimSpace(src)
 	if src == "" {
-		return "", errors.New("source is required")
+		return "", false, errors.New("source is required")
 	}
 	if strings.HasPrefix(src, "asset://") || strings.HasPrefix(src, "https://") || strings.HasPrefix(src, "http://") {
-		return src, nil
+		return src, false, nil
 	}
 	if _, err := os.Stat(src); err == nil {
 		if !quiet {
@@ -138,11 +139,11 @@ func resolveSource(ctx context.Context, client *Client, src string, stderr io.Wr
 		}
 		res, uerr := client.UploadFile(ctx, src)
 		if uerr != nil {
-			return "", uerr
+			return "", false, uerr
 		}
-		return res.AssetURI, nil
+		return res.AssetURI, true, nil
 	}
-	return src, nil
+	return src, false, nil
 }
 
 func writePrettyJSON(w io.Writer, raw []byte) error {
@@ -201,11 +202,11 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 
 // --- auth ---
 
-func cmdAuth(args []string, stdout, stderr io.Writer) error {
+func cmdAuth(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(stdout, `Usage:
   cutspec auth set-key <cs_live_...> [--api-url https://api.cutspec.dev]
-  cutspec auth status [--json]
+  cutspec auth status [--verify] [--json]
   cutspec auth logout
 `)
 		return nil
@@ -236,7 +237,10 @@ func cmdAuth(args []string, stdout, stderr io.Writer) error {
 	case "status":
 		fs := flag.NewFlagSet("auth status", flag.ContinueOnError)
 		fs.SetOutput(stderr)
+		verify := fs.Bool("verify", false, "Verify API connectivity and key validity against the server")
 		asJSON := fs.Bool("json", false, "Output JSON")
+		apiURL := fs.String("api-url", "", "Override API base URL")
+		apiKey := fs.String("api-key", "", "Override API key")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -244,18 +248,45 @@ func cmdAuth(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if strings.TrimSpace(*apiURL) != "" {
+			cfg.APIURL = strings.TrimRight(strings.TrimSpace(*apiURL), "/")
+		}
+		if strings.TrimSpace(*apiKey) != "" {
+			cfg.APIKey = strings.TrimSpace(*apiKey)
+		}
 		p, _ := ConfigPath()
+		out := map[string]any{
+			"api_url":     cfg.APIURL,
+			"api_key":     MaskKey(cfg.APIKey),
+			"configured":  cfg.APIKey != "",
+			"config_path": p,
+		}
+		var verifyErr error
+		if *verify {
+			client := NewClient(cfg.APIURL, cfg.APIKey)
+			_, status, reqErr := client.DoJSON(ctx, http.MethodGet, "/v1/assets?limit=1", nil, nil, true)
+			if reqErr != nil {
+				out["verified"] = false
+				out["verify_error"] = reqErr.Error()
+				verifyErr = reqErr
+			} else {
+				out["verified"] = true
+				out["http_status"] = status
+			}
+		}
 		if *asJSON {
-			b, _ := json.MarshalIndent(map[string]any{
-				"api_url":     cfg.APIURL,
-				"api_key":     MaskKey(cfg.APIKey),
-				"configured":  cfg.APIKey != "",
-				"config_path": p,
-			}, "", "  ")
+			b, _ := json.MarshalIndent(out, "", "  ")
 			fmt.Fprintln(stdout, string(b))
-			return nil
+			return verifyErr
 		}
 		fmt.Fprintf(stdout, "API URL:     %s\nAPI Key:     %s\nConfig Path: %s\n", cfg.APIURL, MaskKey(cfg.APIKey), p)
+		if *verify {
+			if verifyErr != nil {
+				fmt.Fprintf(stdout, "Verified:    FAILED (%v)\n", verifyErr)
+				return verifyErr
+			}
+			fmt.Fprintln(stdout, "Verified:    OK (connected & authenticated)")
+		}
 		return nil
 	case "logout":
 		if err := ClearConfig(); err != nil {
@@ -365,6 +396,7 @@ func cmdAssets(ctx context.Context, args []string, stdout, stderr io.Writer) err
 func cmdInspect(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	remote := fs.Bool("remote", false, "Force remote /v1/media/inspect (uploads local files)")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	apiURL := fs.String("api-url", "", "Override API base URL")
 	apiKey := fs.String("api-key", "", "Override API key")
@@ -373,19 +405,38 @@ func cmdInspect(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	if len(pos) < 1 {
-		return errors.New("usage: cutspec inspect [--json] <source>")
+		return errors.New("usage: cutspec inspect [--remote] [--json] <source>")
 	}
+
+	// Prefer zero-upload local ffprobe for local files unless --remote is explicitly requested.
+	if !*remote && isLocalFile(pos[0]) {
+		info, perr := localFFProbe(ctx, pos[0])
+		if perr == nil {
+			b, _ := json.Marshal(info)
+			return writePrettyJSON(stdout, b)
+		}
+		if !errors.Is(perr, errNoLocalFFProbe) {
+			return perr
+		}
+		if !*asJSON {
+			fmt.Fprintln(stderr, "local ffprobe not found; falling back to remote inspect...")
+		}
+	}
+
 	client, err := newClientFromFlags(*apiURL, *apiKey)
 	if err != nil {
 		return err
 	}
-	src, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
+	src, uploaded, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
 	if err != nil {
 		return err
 	}
 	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/media/inspect", map[string]any{"source": src}, nil, true)
 	if err != nil {
 		return err
+	}
+	if uploaded {
+		raw = injectJSONField(raw, "asset_uri", src)
 	}
 	return writePrettyJSON(stdout, raw)
 }
@@ -411,7 +462,7 @@ func cmdSilences(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	src, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
+	src, uploaded, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
 	if err != nil {
 		return err
 	}
@@ -422,6 +473,9 @@ func cmdSilences(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	}, nil, true)
 	if err != nil {
 		return err
+	}
+	if uploaded {
+		raw = injectJSONField(raw, "asset_uri", src)
 	}
 	return writePrettyJSON(stdout, raw)
 }
@@ -449,7 +503,7 @@ func cmdContactSheet(ctx context.Context, args []string, stdout, stderr io.Write
 	if err != nil {
 		return err
 	}
-	src, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
+	src, uploaded, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
 	if err != nil {
 		return err
 	}
@@ -461,6 +515,9 @@ func cmdContactSheet(ctx context.Context, args []string, stdout, stderr io.Write
 	}, nil, true)
 	if err != nil {
 		return err
+	}
+	if uploaded {
+		raw = injectJSONField(raw, "asset_uri", src)
 	}
 	if *outPath != "" {
 		var resp struct {
@@ -499,7 +556,7 @@ func cmdTranscript(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	src, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
+	src, uploaded, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
 	if err != nil {
 		return err
 	}
@@ -511,6 +568,9 @@ func cmdTranscript(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
+	if uploaded {
+		raw = injectJSONField(raw, "asset_uri", src)
+	}
 	return writePrettyJSON(stdout, raw)
 }
 
@@ -520,20 +580,40 @@ func cmdSchema(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	fs := flag.NewFlagSet("schema", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	remote := fs.Bool("remote", false, "Fetch schema from remote /v1/schema instead of embedded copy")
+	section := fs.String("section", "", "Extract a single top-level property or $def (e.g. timeline, audio_overlay, output)")
+	enumsOnly := fs.Bool("enums", false, "Print a compact JSON map of all enum-constrained fields")
 	apiURL := fs.String("api-url", "", "Override API base URL")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if !*remote {
-		return writePrettyJSON(stdout, schema.RawTimelineSchema())
+	raw := schema.RawTimelineSchema()
+	if *remote {
+		client, err := newClientFromFlags(*apiURL, "")
+		if err != nil {
+			return err
+		}
+		var err2 error
+		raw, _, err2 = client.DoJSON(ctx, http.MethodGet, "/v1/schema", nil, nil, false)
+		if err2 != nil {
+			return err2
+		}
 	}
-	client, err := newClientFromFlags(*apiURL, "")
-	if err != nil {
-		return err
+	if *enumsOnly {
+		enums, err := extractSchemaEnums(raw)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(enums, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return nil
 	}
-	raw, _, err := client.DoJSON(ctx, http.MethodGet, "/v1/schema", nil, nil, false)
-	if err != nil {
-		return err
+	if strings.TrimSpace(*section) != "" {
+		sec, err := extractSchemaSection(raw, *section)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, string(sec))
+		return nil
 	}
 	return writePrettyJSON(stdout, raw)
 }
@@ -559,6 +639,34 @@ func cmdValidate(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		return err
 	}
 
+	// Always run fast offline validation first so schema errors fail immediately without a wasted network round-trip.
+	spec, parseErr := schema.ParseTimeline(payload)
+	if parseErr != nil {
+		res := map[string]any{
+			"valid": false,
+			"errors": []map[string]string{{
+				"field":   "root",
+				"code":    "INVALID_JSON",
+				"message": enrichParseError(parseErr, schema.RawTimelineSchema()),
+			}},
+		}
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return errors.New("timeline validation failed")
+	}
+	errs := schema.ValidateTimeline(ctx, spec, schema.DefaultLimits(), nil)
+	if len(errs) > 0 {
+		res := map[string]any{
+			"valid":         false,
+			"has_gpu_stage": schema.HasGPUStage(spec),
+			"duration_sec":  schema.TotalDurationSeconds(spec),
+			"errors":        errs,
+		}
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return fmt.Errorf("timeline validation failed with %d error(s)", len(errs))
+	}
+
 	if *remote {
 		client, err := newClientFromFlags(*apiURL, *apiKey)
 		if err != nil {
@@ -575,36 +683,17 @@ func cmdValidate(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		return writePrettyJSON(stdout, raw)
 	}
 
-	// Offline validation using embedded internal/schema validator.
-	spec, parseErr := schema.ParseTimeline(payload)
-	if parseErr != nil {
-		res := map[string]any{
-			"valid": false,
-			"errors": []map[string]string{{
-				"field":   "root",
-				"code":    "INVALID_JSON",
-				"message": parseErr.Error(),
-			}},
-		}
-		b, _ := json.MarshalIndent(res, "", "  ")
-		fmt.Fprintln(stdout, string(b))
-		return errors.New("timeline validation failed")
-	}
-	errs := schema.ValidateTimeline(ctx, spec, schema.DefaultLimits(), nil)
 	res := map[string]any{
-		"valid":         len(errs) == 0,
+		"valid":         true,
 		"has_gpu_stage": schema.HasGPUStage(spec),
 		"duration_sec":  schema.TotalDurationSeconds(spec),
 		"errors":        errs,
 	}
-	if *asJSON || len(errs) > 0 {
+	if *asJSON {
 		b, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Fprintln(stdout, string(b))
 	} else {
 		fmt.Fprintf(stdout, "VALID (duration=%.2fs, gpu=%v)\n", schema.TotalDurationSeconds(spec), schema.HasGPUStage(spec))
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("timeline validation failed with %d error(s)", len(errs))
 	}
 	return nil
 }
@@ -730,13 +819,21 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 			return err
 		}
 		var st struct {
-			Status        string `json:"status"`
-			Progress      int    `json:"progress"`
-			ActualCredits int    `json:"actual_credits"`
-			OutputURL     string `json:"output_url"`
-			ThumbnailURL  string `json:"thumbnail_url"`
-			ErrorCode     string `json:"error_code"`
-			ErrorMessage  string `json:"error_message"`
+			Status           string `json:"status"`
+			Progress         int    `json:"progress"`
+			ReservedCredits  int    `json:"reserved_credits"`
+			ActualCredits    int    `json:"actual_credits"`
+			RenderDurationMs int    `json:"render_duration_ms"`
+			OutputURL        string `json:"output_url"`
+			ThumbnailURL     string `json:"thumbnail_url"`
+			ErrorCode        string `json:"error_code"`
+			ErrorMessage     string `json:"error_message"`
+			Stages           []struct {
+				StageName   string     `json:"stage_name"`
+				Status      string     `json:"status"`
+				StartedAt   *time.Time `json:"started_at"`
+				CompletedAt *time.Time `json:"completed_at"`
+			} `json:"stages"`
 		}
 		_ = json.Unmarshal(raw, &st)
 		upper := strings.ToUpper(st.Status)
@@ -753,12 +850,46 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 					return err
 				}
 			}
+			var localOut *LocalMediaInfo
+			if outPath != "" {
+				if info, perr := localFFProbe(ctx, outPath); perr == nil {
+					localOut = info
+				}
+			}
 			if asJSON {
+				if localOut != nil {
+					raw = injectJSONField(raw, "local_output", localOut)
+				}
 				return writePrettyJSON(stdout, raw)
 			}
-			fmt.Fprintf(stdout, "COMPLETED  credits=%d\noutput_url: %s\n", st.ActualCredits, st.OutputURL)
+			durStr := ""
+			if st.RenderDurationMs > 0 {
+				durStr = fmt.Sprintf("  render_time=%.1fs", float64(st.RenderDurationMs)/1000.0)
+			}
+			resStr := ""
+			if st.ReservedCredits > 0 && st.ReservedCredits != st.ActualCredits {
+				resStr = fmt.Sprintf(" (reserved=%d)", st.ReservedCredits)
+			}
+			fmt.Fprintf(stdout, "COMPLETED  job_id=%s  credits=%d%s%s\n", jobID, st.ActualCredits, resStr, durStr)
+			if len(st.Stages) > 0 {
+				var parts []string
+				for _, sg := range st.Stages {
+					if sg.StartedAt != nil && sg.CompletedAt != nil {
+						parts = append(parts, fmt.Sprintf("%s=%.1fs", sg.StageName, sg.CompletedAt.Sub(*sg.StartedAt).Seconds()))
+					} else {
+						parts = append(parts, fmt.Sprintf("%s=%s", sg.StageName, sg.Status))
+					}
+				}
+				fmt.Fprintf(stdout, "stages: %s\n", strings.Join(parts, ", "))
+			}
+			fmt.Fprintf(stdout, "output_url: %s\n", st.OutputURL)
 			if st.ThumbnailURL != "" {
 				fmt.Fprintf(stdout, "thumbnail_url: %s\n", st.ThumbnailURL)
+			}
+			if localOut != nil {
+				fmt.Fprintf(stdout, "output_file: %s (%.2f MB, %.2fs, %dx%d @ %.2ffps, %s/%s)\n",
+					outPath, float64(localOut.SizeBytes)/(1024*1024), localOut.DurationSec,
+					localOut.Width, localOut.Height, localOut.FPS, localOut.VideoCodec, localOut.AudioCodec)
 			}
 			return nil
 		case "FAILED", "CANCELED", "CANCELLED":
