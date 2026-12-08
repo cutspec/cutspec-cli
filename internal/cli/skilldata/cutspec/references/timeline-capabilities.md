@@ -241,6 +241,7 @@ Generate a native lip-synced 24fps talking-head video **with synchronized speech
 ## 12. TTS Voiceover & Fish Audio `s3-pro` Emotion / Scoped Tags
 
 Available via `POST /v1/media/tts`, CLI `cutspec tts`, MCP `generate_tts`, or inline `audio_overlay[].tts`:
+- **Pricing**: **15 credits / 1,000 UTF-8 bytes** (minimum 1 credit; ~45 credits per 1,000 CJK chars / ~10 credits per 1-min Mandarin voiceover). Failed synthesis automatically refunds 100% of credits.
 - **Providers**:
   - `fish_audio` (default model: **`s3-pro`**) — multilingual (ZH/EN/JA/KO+), supports zero-shot voice cloning (`reference_audio` / `reference_source`) and inline emotion/prosody direction.
   - `openai_compat` — standard `POST /audio/speech` (works with GateMux `qwen-audio-3.0-tts-plus`, OpenAI `gpt-4o-mini-tts`, DashScope, etc.; supports `instructions`).

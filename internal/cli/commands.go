@@ -664,6 +664,7 @@ func cmdTTS(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		Voice       string  `json:"voice"`
 		DurationSec float64 `json:"duration_sec"`
 		SizeBytes   int64   `json:"size_bytes"`
+		CreditsUsed int     `json:"credits_used"`
 	}
 	_ = json.Unmarshal(raw, &resp)
 
@@ -679,8 +680,8 @@ func cmdTTS(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	if *asJSON {
 		return writePrettyJSON(stdout, raw)
 	}
-	fmt.Fprintf(stdout, "%s  provider=%s  model=%s  duration=%.2fs  size=%d B\n",
-		resp.AssetURI, resp.Provider, resp.Model, resp.DurationSec, resp.SizeBytes)
+	fmt.Fprintf(stdout, "%s  provider=%s  model=%s  duration=%.2fs  size=%d B  credits=%d\n",
+		resp.AssetURI, resp.Provider, resp.Model, resp.DurationSec, resp.SizeBytes, resp.CreditsUsed)
 	return nil
 }
 
