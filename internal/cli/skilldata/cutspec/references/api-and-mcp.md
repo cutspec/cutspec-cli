@@ -64,20 +64,21 @@ cutspec jobs --limit 20 --json
 
 ## 3. MCP Tools
 
-### Remote HTTP MCP (`https://api.cutspec.dev/mcp`) — 9 Tools
+### Remote HTTP MCP (`https://api.cutspec.dev/mcp`) — 11 Tools
 1. `create_upload_link` — Mint a 15-minute browser upload URL (`/u/:token`) for users without local disk access.
 2. `get_upload_status` — Poll upload session by `token` to retrieve `asset_uri` (`asset://ast_...`).
 3. `inspect_media` — Probe video/image/audio metadata (`source`). 0 credits.
 4. `detect_silences` — Detect silent spans (`source`, `noise_db`, `min_duration`). 0 credits.
 5. `extract_contact_sheet` — Generate tiled JPEG contact sheet (`source`, `interval_sec`, `columns`, `rows`). 0 credits.
 6. `get_transcript` — Word-level ASR transcript (`source`, optional `language`). 0 credits.
-7. `generate_tts` — Synthesize speech via Fish Audio (supports zero-shot voice cloning) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri` + `duration_sec`.
-7. `get_timeline_schema` — Fetch canonical `timeline.schema.json`.
-8. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
-9. `get_render_status` — Poll job status, progress, `actual_credits`, `output_url`, `thumbnail_url` (`job_id`).
+7. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (15 credits / 1,000 UTF-8 bytes).
+8. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
+9. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`).
+10. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
+11. `get_render_status` — Poll job status, progress, `actual_credits`, `output_url`, `thumbnail_url` (`job_id`).
 
-### Local stdio MCP (`@cutspec/mcp`)
-Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media`, `detect_silences`, `extract_contact_sheet`, `get_transcript`, `get_timeline_schema`, `render_video`, `get_render_status`.
+### Local stdio MCP (`@cutspec/mcp`) — 10 Tools
+Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `get_transcript`, `generate_tts`, `get_timeline_schema`, `validate_timeline`, `render_video`, `get_render_status` (injecting `asset_uri` whenever a local file is auto-uploaded).
 
 ---
 
