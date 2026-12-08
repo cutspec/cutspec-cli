@@ -435,6 +435,58 @@
               }
             }
           },
+          "avatar": {
+            "type": "object",
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false,
+            "description": "Modal GPU single-image audio+video talking-head digital human generation (MiniMax-H3 Ref2VA). Uses clip.source as the reference portrait image and generates a native lip-synced 24fps video+audio clip.",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "string",
+                "enum": [
+                  "minimax_h3"
+                ],
+                "default": "minimax_h3",
+                "description": "Digital human generation model (minimax_h3: 6-step INT8/NVFP4 Ref2VA on Modal L4)."
+              },
+              "prompt": {
+                "type": "string",
+                "maxLength": 4000,
+                "description": "Full MiniMax-H3 integrated_multimodal_description prompt. Optional if speech is provided."
+              },
+              "speech": {
+                "type": "string",
+                "maxLength": 1000,
+                "description": "Spoken dialogue lines (e.g. Mandarin/English). Automatically wrapped into a studio talking-head Ref2VA prompt when prompt is omitted."
+              },
+              "voice_style": {
+                "type": "string",
+                "maxLength": 400,
+                "description": "Optional voice timbre/delivery description (used when speech is provided)."
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 320,
+                "maximum": 1280,
+                "default": 832
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 320,
+                "maximum": 1280,
+                "default": 480
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
           "lip_sync": {
             "type": "object",
             "required": [

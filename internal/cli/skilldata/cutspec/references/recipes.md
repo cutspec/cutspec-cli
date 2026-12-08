@@ -263,3 +263,47 @@ Two-pass palette-optimized GIF for docs, PRs, or social previews:
   ]
 }
 ```
+
+---
+
+## 9. Single-Image Talking-Head Digital Human (MiniMax-H3 Ref2VA + Loudnorm + Captions)
+
+Generate a native lip-synced Mandarin/English presenter clip directly from a single portrait photo on Modal L4, then normalize loudness and burn CJK pill-box captions in one job:
+
+```json
+{
+  "output": {
+    "format": "mp4",
+    "resolution": "832x480",
+    "fps": 24,
+    "audio": { "loudnorm": true, "target_lufs": -16 },
+    "thumbnail": { "enabled": true, "at_seconds": 2.0 }
+  },
+  "sources": {
+    "anchor": "asset://ast_portrait_jpg"
+  },
+  "timeline": [
+    {
+      "source": "anchor",
+      "start": 0,
+      "end": 5.17,
+      "avatar": {
+        "enabled": true,
+        "model": "minimax_h3",
+        "speech": "大家好，欢迎来到CutSpec，现在一张照片就能直接云端生成口播数字人视频。",
+        "voice_style": "Calm, authoritative middle-aged male Mandarin Chinese tech-host voice with close-mic broadcast clarity",
+        "width": 832,
+        "height": 480,
+        "seed": 20261208
+      }
+    }
+  ],
+  "captions": {
+    "enabled": true,
+    "source": "auto_asr",
+    "engine": "skia",
+    "preset": "pill_box_emoji",
+    "position": "bottom_center"
+  }
+}
+```

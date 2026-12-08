@@ -572,6 +572,44 @@ func ValidateTimeline(
 					})
 				}
 			}
+			if clip.Avatar != nil && clip.Avatar.Enabled {
+				avModel := strings.ToLower(strings.TrimSpace(clip.Avatar.Model))
+				if avModel != "" && avModel != "minimax_h3" {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].avatar.model", i),
+						Code:    "INVALID_AVATAR_MODEL",
+						Message: fmt.Sprintf("Clip #%d avatar.model %q is unsupported (allowed: minimax_h3)", clipNum, clip.Avatar.Model),
+					})
+				}
+				if strings.TrimSpace(clip.Avatar.Prompt) == "" && strings.TrimSpace(clip.Avatar.Speech) == "" {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].avatar", i),
+						Code:    "AVATAR_PROMPT_REQUIRED",
+						Message: fmt.Sprintf("Clip #%d avatar requires either prompt or speech", clipNum),
+					})
+				}
+				if clip.End-clip.Start > 12.0 {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].end", i),
+						Code:    "AVATAR_DURATION_EXCEEDED",
+						Message: fmt.Sprintf("Clip #%d avatar duration %.2fs exceeds MiniMax-H3 single-clip limit of 12.0s (split into multiple clips)", clipNum, clip.End-clip.Start),
+					})
+				}
+				if clip.Avatar.Width != 0 && (clip.Avatar.Width < 320 || clip.Avatar.Width > 1280) {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].avatar.width", i),
+						Code:    "INVALID_AVATAR_DIMENSIONS",
+						Message: fmt.Sprintf("Clip #%d avatar.width must be between 320 and 1280", clipNum),
+					})
+				}
+				if clip.Avatar.Height != 0 && (clip.Avatar.Height < 320 || clip.Avatar.Height > 1280) {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].avatar.height", i),
+						Code:    "INVALID_AVATAR_DIMENSIONS",
+						Message: fmt.Sprintf("Clip #%d avatar.height must be between 320 and 1280", clipNum),
+					})
+				}
+			}
 			if clip.LipSync != nil && clip.LipSync.Enabled {
 				if strings.TrimSpace(clip.LipSync.AudioSource) == "" {
 					errs = append(errs, ValidationError{
@@ -1189,6 +1227,9 @@ func HasGPUStage(spec *TimelineSpec) bool {
 			return true
 		}
 		if clip.BackgroundRemoval != nil && clip.BackgroundRemoval.Enabled {
+			return true
+		}
+		if clip.Avatar != nil && clip.Avatar.Enabled {
 			return true
 		}
 	}

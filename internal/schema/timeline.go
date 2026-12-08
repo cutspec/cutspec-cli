@@ -92,6 +92,7 @@ type ClipSpec struct {
 	AudioEffects  []string         `json:"audio_effects,omitempty"`
 	BlurRegions       []BlurRegionSpec       `json:"blur_regions,omitempty"`
 	BackgroundRemoval *BackgroundRemovalSpec `json:"background_removal,omitempty"`
+	Avatar            *AvatarSpec            `json:"avatar,omitempty"`
 	LipSync           *LipSyncSpec           `json:"lip_sync,omitempty"`
 	TransitionOut *TransitionSpec  `json:"transition_out,omitempty"`
 }
@@ -152,6 +153,19 @@ type WidgetSpec struct {
 type BackgroundRemovalSpec struct {
 	Enabled    bool   `json:"enabled"`
 	Background string `json:"background,omitempty"`
+}
+
+// AvatarSpec configures single-image audio+video talking-head digital human generation
+// via Modal Serverless GPU (MiniMax-H3 Ref2VA).
+type AvatarSpec struct {
+	Enabled    bool   `json:"enabled"`
+	Model      string `json:"model,omitempty"`       // default: "minimax_h3"
+	Prompt     string `json:"prompt,omitempty"`      // full multimodal prompt (optional if speech is provided)
+	Speech     string `json:"speech,omitempty"`      // spoken lines for auto-constructed Ref2VA prompt
+	VoiceStyle string `json:"voice_style,omitempty"` // optional voice description when using speech
+	Width      int    `json:"width,omitempty"`       // default: 832
+	Height     int    `json:"height,omitempty"`      // default: 480
+	Seed       int64  `json:"seed,omitempty"`        // optional deterministic seed
 }
 
 type ChromaKeySpec struct {

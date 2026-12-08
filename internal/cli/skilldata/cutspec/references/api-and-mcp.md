@@ -33,25 +33,26 @@ Single static Go binary (`cmd/cutspec`, build via `make build-cli` -> `bin/cutsp
 ```bash
 # Auth (or set CUTSPEC_API_KEY env var)
 cutspec auth set-key cs_live_... [--api-url https://api.cutspec.dev]
-cutspec auth status [--json]
+cutspec auth status [--verify] [--json]
 
 # Upload & Assets (SHA-256 instant dedupe + Direct-to-R2 multipart)
 cutspec upload clip.mp4 bgm.mp3 --json
 cutspec assets --limit 20 --json
 
-# 0-Credit Perception (accepts local file path, asset://, or https://)
-cutspec inspect clip.mp4 --json
+# 0-Credit Perception (inspect uses local ffprobe by default; pass --remote to force cloud probe)
+# silences/contact-sheet/transcript (and inspect --remote) inject asset_uri when auto-uploading local files
+cutspec inspect clip.mp4 [--remote] --json
 cutspec silences clip.mp4 --noise-db -35 --min-duration 0.5 --json
 cutspec contact-sheet clip.mp4 --interval 2 --columns 4 --rows 3 -o sheet.jpg --json
 cutspec transcript clip.mp4 --language en --json
 
-# Schema & Validation (offline by default, --remote for credit estimate)
-cutspec schema
+# Schema & Validation (validate --remote always runs fast offline check with enum hints first)
+cutspec schema [--enums | --section <name>]
 cutspec validate timeline.json --json
 cutspec validate timeline.json --remote
 
-# Render & Jobs (auto Idempotency-Key, --wait polls, -o/--thumb download)
-cutspec render timeline.json --wait -o out.mp4 --thumb cover.jpg --json
+# Render & Jobs (auto Idempotency-Key; --wait prints job_id, credits, stage timings & local output stats)
+cutspec render timeline.json --wait -o out.mp4 --thumb cover.jpg
 cutspec status <job_id> --wait -o out.mp4 --json
 cutspec jobs --limit 20 --json
 ```

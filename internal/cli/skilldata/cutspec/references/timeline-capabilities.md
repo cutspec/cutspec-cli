@@ -219,3 +219,18 @@ Dynamic word-highlighted subtitles:
 - `highlight_color`: `#RRGGBB` or `#RRGGBBAA`
 - `font_url`: optional public `https://` `.ttf`/`.otf` URL
 - `words`: required when `source: "words"` — array of `{ "word": "...", "start": 0.1, "end": 0.5 }` (max 20,000)
+
+---
+
+## 11. `timeline[].avatar` (Modal GPU — MiniMax-H3 Ref2VA)
+
+Generate a native lip-synced 24fps talking-head video **with synchronized speech audio** directly from a single reference portrait image (`clip.source`):
+- `enabled`: boolean
+- `model`: `minimax_h3` (default; 6-step INT8/NVFP4 Ref2VA on Modal L4 with FP32 Audio VAE)
+- `speech`: spoken dialogue lines (max 1,000 chars; auto-wrapped into a studio talking-head `integrated_multimodal_description` prompt when `prompt` is omitted)
+- `prompt`: optional full MiniMax-H3 `integrated_multimodal_description` prompt (max 4,000 chars; overrides `speech` template when provided)
+- `voice_style`: optional voice timbre/delivery description (max 400 chars, used with `speech`)
+- `width`, `height`: integers `320`–`1280` (default `832×480`, snapped to multiples of 16)
+- `seed`: optional non-negative integer for deterministic generation
+- **Duration & billing**: up to `12.0s` per clip (automatically snapped to MiniMax-H3 valid frame lengths `n % 17 == 5`, `39`–`243` frames at `24 fps`, e.g., `5.17s = 124f`, `8.0s = 192f`, `10.1s = 243f`); billed at **15 credits/sec** + base render.
+- **Composability**: runs before `auto_reframe`, `background_removal`, `frame_interpolation` (RIFE), `captions`, `overlays`, `audio_overlay` (BGM ducking), and `loudnorm`, so a generated digital human can be matted onto slides, reframed to 9:16, interpolated to 60fps, and captioned in a single Timeline JSON.
