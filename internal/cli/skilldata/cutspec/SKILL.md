@@ -1,6 +1,6 @@
 ---
 name: cutspec
-description: AI-native declarative video editing using CutSpec (CLI, MCP, or HTTP REST API). Use whenever the user asks to edit, trim, cut silences, reframe (9:16/16:9/1:1 blur-pad), add transitions, speed up/slow down, color grade, apply 3D LUTs, add dynamic captions (ASS or CJK/Emoji pill-box), add text cards, PiP/logo overlays, split-screen, progress bar or audio waveform widgets, BGM with auto-ducking, privacy blur/pixelate, reverse/freeze frames, Ken Burns image motion, export MP4/MOV/WebM/GIF with thumbnails, or run AI GPU frame interpolation (RIFE) and lip-sync (MuseTalk/LatentSync) via CutSpec.
+description: AI-native declarative video editing using CutSpec (CLI, MCP, or HTTP REST API). Use whenever the user asks to edit, trim, cut silences, reframe (9:16/16:9/1:1 blur-pad or AI face-tracking auto-reframe), add transitions, speed up/slow down, color grade, apply 3D LUTs, add dynamic captions (ASS or CJK/Emoji pill-box), transcribe speech (Groq Whisper ASR), synthesize TTS voiceover or zero-shot voice cloning (Fish Audio s3-pro / OpenAI-compatible), generate single-image digital human talking-head avatars (MiniMax-H3 Ref2VA), remove video backgrounds without green screen (AI matting), add text cards, PiP/logo overlays, split-screen, progress bar or audio waveform widgets, BGM with auto-ducking, privacy blur/pixelate, reverse/freeze frames, Ken Burns image motion, export MP4/MOV/WebM/GIF with thumbnails, or run AI GPU frame interpolation (RIFE) and lip-sync (MuseTalk/LatentSync) via CutSpec.
 ---
 
 # CutSpec — AI-Native Declarative Video Editing
@@ -14,7 +14,7 @@ Follow this sequence for every editing request:
 1. **Ingest media (`asset://ast_...` or public `https://` URL)**
    - **CLI (`cutspec`)**: Check connectivity + key in one step with `cutspec auth status --verify`. Run `cutspec upload raw.mp4 --json` (SHA-256 instant dedupe + Direct-to-R2). `silences`/`contact-sheet`/`transcript` (and `inspect --remote`) auto-upload local files and include `asset_uri` in JSON output so you never need to upload the same file twice.
    - **Local stdio MCP (`@cutspec/mcp`)**: Call `upload_local_media` with local file paths (SHA-256 instant dedupe + Direct-to-R2).
-   - **Remote HTTP MCP (`https://api.cutspec.dev/mcp`)**: Never pass local disk paths. If the user has no public URL, call `create_upload_link`, give them the browser URL, and poll `get_upload_status` until `COMPLETED` to get `asset://ast_...`.
+   - **Remote HTTP MCP (`https://api.cutspec.dev/mcp`, supports OAuth 2.1 & API Key)**: Never pass local disk paths to media tools. If you have local shell/`curl` access, call `init_direct_upload(filename, size_bytes, sha256, content_type)` -> run the returned `curl -X PUT` to R2 (skipped when `instant_hit: true`) -> call `complete_direct_upload(asset_id)` for zero-human upload. For web-only clients without shell access, call `create_upload_link` and poll `get_upload_status`.
    - **HTTP REST**: `POST /v1/uploads/init` -> `PUT` presigned R2 URL -> `POST /v1/uploads/{asset_id}/complete`.
 2. **Perceive before editing (0 Credits)**
    - Call `inspect_media` (CLI: `cutspec inspect <src> --json`) on every source first to learn exact `duration_sec`, `width`/`height`, `fps`, `has_audio`, and `is_hdr`. On local files, CLI `inspect` runs local `ffprobe` by default (0 upload, 0 dirty assets; pass `--remote` to force cloud probe). Never guess clip `end` timestamps beyond source duration.
@@ -23,9 +23,9 @@ Follow this sequence for every editing request:
    - Call `get_transcript` (CLI: `cutspec transcript <src> --json`) when cutting by spoken words or generating word-level captions.
 3. **Compose Declarative Timeline JSON**
    - Call `get_timeline_schema` (CLI: `cutspec schema --enums` for a compact enum map, `cutspec schema --section <name>` for a single section, or `cutspec schema` for the full schema; REST: `GET /v1/schema`) whenever you need to verify exact field names.
-   - Prefer pure-CPU primitives (fast, low credits). Enable GPU stages (`frame_interpolation`, `lip_sync`) only when explicitly needed.
+   - Prefer pure-CPU primitives (fast, low credits). Enable Modal GPU stages (`frame_interpolation`, `lip_sync`, `auto_reframe*`, `background_removal`, `avatar`) only when explicitly needed.
 4. **Validate & Submit (Charge-Safe)**
-   - Pre-flight with `cutspec validate timeline.json --remote` (runs fast offline validation with enum hints first and only calls `POST /v1/renders/validate` for `estimated_credits` once offline checks pass).
+   - Pre-flight with `cutspec validate timeline.json --remote` (CLI: runs fast offline validation with enum hints first and only calls `POST /v1/renders/validate` for `estimated_credits` once offline checks pass) or MCP `validate_timeline` (both Remote HTTP and Local stdio MCP).
    - Always pass an `Idempotency-Key` (CLI `cutspec render` auto-generates one; pass `idempotency_key` in MCP `render_video`) so retries never double-charge.
 5. **Poll & Deliver**
    - **CLI**: `cutspec render timeline.json --wait -o out.mp4 --thumb cover.jpg` handles submit, polling, downloading, and prints `job_id`, `actual_credits`, per-stage timings, and local output media specs in one step (no need to follow up with `jobs`, `status`, or `inspect`).
@@ -51,6 +51,14 @@ The Timeline JSON schema enforces `additionalProperties: false` everywhere. Avoi
 - **Top-level shape**: Always `{ "output": {...}, "sources": {...}, "timeline": [...] }`. Do **not** wrap in `{"timeline": ...}` on REST `/v1/renders`, and do **not** use `width`/`height` inside `output`—use `"resolution": "1080x1920"`.
 - **MCP `render_video` parameter**: Pass the timeline object under `"timeline_json"` (not `"timeline"`).
 - **Audio effects**: `timeline[].audio_effects` is a **string array** (e.g., `["denoise", "podcast_voice"]`), not an object.
+- **Exact field names (strict JSON decoding)**:
+  - `timeline[]` transitions use **`transition_out`** on the outgoing clip (never `transition` or `transition_in`).
+  - `text_overlays[]` text color uses **`text_color`** (never `color`).
+  - `audio_overlay[]` timeline offset uses **`start_at`** (never `start` or `timeline_offset`).
+  - `timeline[].blur_regions[]` uses **normalized `0.0–1.0`** coordinates (`x`, `y`, `width`, `height`), not pixels.
+- **TTS & zero-shot voice cloning**:
+  - `fish_audio` (`s3-pro`) zero-shot cloning uses `reference_source` (inline timeline) / `reference_audio` (REST/CLI/MCP) + `reference_text` (exact transcript of the reference clip; accepts MP3/WAV/M4A/MP4, auto-trimmed to ≤25s mono MP3). Do **not** pass `reference_id` in `audio_overlay[].tts`, and do **not** put a Fish display name in `voice`.
+  - `openai_compat` (e.g. GateMux `gatemux/qwen-audio-3.0-tts-plus`) does **not** support zero-shot reference audio cloning; voice IDs on GateMux require the full model prefix (e.g. `qwen-audio-3.0-tts-plus-longyuejinxiu`).
 - **Positions**:
   - `text_overlays[].position`: `top_left`, `top_center`, `top_right`, `center`, `bottom_left`, `bottom_center`, `bottom_right` (never `"bottom"`).
   - `captions.position`: `top_center`, `middle_center`, `bottom_center`.

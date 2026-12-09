@@ -1,6 +1,6 @@
 # CutSpec Timeline JSON Recipes
 
-Production-verified recipes you can adapt directly. Replace `asset://ast_...` with actual asset URIs from `upload_media`, `create_upload_link`, or `/v1/uploads/init`.
+Production-verified recipes you can adapt directly. Replace `asset://ast_...` with actual asset URIs from `cutspec upload`, `upload_local_media`, `create_upload_link`, or `/v1/uploads/init`.
 
 ## Table of Contents
 
@@ -12,6 +12,10 @@ Production-verified recipes you can adapt directly. Replace `asset://ast_...` wi
 6. [GPU 60fps Frame Interpolation (RIFE v4.26)](#6-gpu-60fps-rife)
 7. [GPU AI Lip-Sync (MuseTalk Fast / LatentSync Quality)](#7-gpu-lip-sync)
 8. [Lightweight Animated GIF Export](#8-animated-gif)
+9. [GPU Single-Image Digital Human Avatar (MiniMax-H3 Ref2VA)](#9-gpu-single-image-digital-human-avatar)
+10. [Inline TTS Voiceover & Fish Audio Zero-Shot Voice Cloning](#10-inline-tts-voiceover-and-voice-cloning)
+11. [GPU AI Background Removal (No Green Screen)](#11-gpu-ai-background-removal)
+12. [GPU AI Face-Tracking Auto-Reframe (9:16)](#12-gpu-ai-auto-reframe)
 
 ---
 
@@ -305,5 +309,119 @@ Generate a native lip-synced Mandarin/English presenter clip directly from a sin
     "preset": "pill_box_emoji",
     "position": "bottom_center"
   }
+}
+```
+
+---
+
+## 9. GPU Single-Image Digital Human Avatar
+
+Generate a 24fps lip-synced talking-head video with synchronized speech directly from one portrait image (`MiniMax-H3 Ref2VA` on Modal L4), then burn CJK captions on top:
+
+```json
+{
+  "output": { "format": "mp4", "resolution": "832x480", "fps": 24 },
+  "sources": { "portrait": "asset://ast_portrait_jpg" },
+  "timeline": [
+    {
+      "source": "portrait",
+      "start": 0,
+      "end": 5.2,
+      "avatar": {
+        "enabled": true,
+        "model": "minimax_h3",
+        "speech": "大家好，欢迎来到 CutSpec！只需一张照片，就能生成口型同步的数字人播报视频。",
+        "voice_style": "clear, warm, natural studio anchor"
+      }
+    }
+  ],
+  "captions": {
+    "enabled": true,
+    "source": "auto_asr",
+    "engine": "skia",
+    "preset": "pill_box_emoji",
+    "position": "bottom_center"
+  }
+}
+```
+
+---
+
+## 10. Inline TTS Voiceover and Voice Cloning
+
+Synthesize expressive voiceover directly inside `audio_overlay[].tts` with Fish Audio `s3-pro` zero-shot voice cloning (`reference_source` + `reference_text`) and inline `[bracket]` / `<tag>` prosody cues:
+
+```json
+{
+  "output": {
+    "format": "mp4",
+    "resolution": "1080x1920",
+    "fps": 30,
+    "audio": { "loudnorm": true, "target_lufs": -14 }
+  },
+  "sources": {
+    "broll": "asset://ast_broll",
+    "voice_ref": "asset://ast_voice_sample"
+  },
+  "timeline": [
+    { "source": "broll", "start": 0, "end": 8.0, "crop": "blur_pad_9_16", "mute": true }
+  ],
+  "audio_overlay": [
+    {
+      "start_at": 0.2,
+      "volume": 1.0,
+      "tts": {
+        "text": "[excited] 三步搞定自动化视频剪辑！<emphasis>完全不需要手写 FFmpeg 命令。</emphasis>",
+        "provider": "fish_audio",
+        "reference_source": "voice_ref",
+        "reference_text": "参考音频里的逐字原文内容。"
+      }
+    }
+  ]
+}
+```
+
+---
+
+## 11. GPU AI Background Removal
+
+Remove a talking-head video's background without a green screen (`RobustVideoMatting`) and replace it with a studio solid color, bokeh `blur`, or `transparent` overlay:
+
+```json
+{
+  "output": { "format": "mp4", "resolution": "1280x720", "fps": 24 },
+  "sources": { "speaker": "asset://ast_speaker" },
+  "timeline": [
+    {
+      "source": "speaker",
+      "start": 0,
+      "end": 6.0,
+      "background_removal": {
+        "enabled": true,
+        "background": "#0F172A"
+      }
+    }
+  ]
+}
+```
+
+---
+
+## 12. GPU AI Auto-Reframe
+
+Automatically track the active speaker's face and reframe landscape footage to vertical 9:16:
+
+```json
+{
+  "output": { "format": "mp4", "resolution": "1080x1920", "fps": 30 },
+  "sources": { "interview": "asset://ast_landscape_interview" },
+  "timeline": [
+    {
+      "source": "interview",
+      "start": 0,
+      "end": 10.0,
+      "crop": "auto_reframe_9_16"
+    }
+  ]
 }
 ```

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -60,6 +61,10 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = cmdRender(ctx, rest, stdin, stdout, stderr)
 	case "status":
 		err = cmdStatus(ctx, rest, stdout, stderr)
+	case "cancel":
+		err = cmdCancel(ctx, rest, stdout, stderr)
+	case "retry":
+		err = cmdRetry(ctx, rest, stdout, stderr)
 	case "jobs":
 		err = cmdJobs(ctx, rest, stdout, stderr)
 	case "skill":
@@ -89,7 +94,7 @@ Usage:
 Commands:
   auth            Manage API key and endpoint (~/.config/cutspec/config.json)
   upload          Upload local media to R2 (SHA-256 instant dedupe) -> asset://...
-  assets          List uploaded workspace assets
+  assets          List or delete uploaded workspace assets ('assets delete <asset_id>')
   inspect         Probe media metadata (0 credits; accepts local file, asset://, or https://)
   silences        Detect silent intervals in media (0 credits)
   contact-sheet   Extract tiled JPEG contact sheet (0 credits)
@@ -99,6 +104,8 @@ Commands:
   validate        Validate Timeline JSON (offline by default, or --remote for credit estimate)
   render          Submit declarative Timeline JSON (--wait, -o out.mp4, --thumb cover.jpg)
   status          Check or poll render job status (supports --wait, -o, --thumb)
+  cancel          Cancel an active render job and refund reserved credits
+  retry           Retry a failed render job (--wait, -o out.mp4, --thumb cover.jpg)
   jobs            List recent render jobs
   skill           Install embedded CutSpec Agent Skill (add / install / list)
   version         Print CLI version
@@ -353,6 +360,9 @@ func cmdUpload(ctx context.Context, args []string, stdout, stderr io.Writer) err
 // --- assets ---
 
 func cmdAssets(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "delete" {
+		return cmdAssetDelete(ctx, args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("assets", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	limit := fs.Int("limit", 20, "Max assets to return")
@@ -917,6 +927,97 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		}
 	}
 	return writePrettyJSON(stdout, raw)
+}
+
+func cmdAssetDelete(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("assets delete", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "Output JSON")
+	apiURL := fs.String("api-url", "", "Override API base URL")
+	apiKey := fs.String("api-key", "", "Override API key")
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 {
+		return errors.New("usage: cutspec assets delete [--json] <asset_id|asset://...>")
+	}
+	client, err := newClientFromFlags(*apiURL, *apiKey)
+	if err != nil {
+		return err
+	}
+	assetID := strings.TrimPrefix(strings.TrimSpace(pos[0]), "asset://")
+	raw, _, err := client.DoJSON(ctx, http.MethodDelete, "/v1/assets/"+url.PathEscape(assetID), nil, nil, true)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return writePrettyJSON(stdout, raw)
+	}
+	fmt.Fprintf(stdout, "Deleted asset %s\n", assetID)
+	return nil
+}
+
+func cmdCancel(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("cancel", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	apiURL := fs.String("api-url", "", "Override API base URL")
+	apiKey := fs.String("api-key", "", "Override API key")
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 {
+		return errors.New("usage: cutspec cancel <job_id>")
+	}
+	client, err := newClientFromFlags(*apiURL, *apiKey)
+	if err != nil {
+		return err
+	}
+	jobID := strings.TrimSpace(pos[0])
+	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/renders/"+url.PathEscape(jobID)+"/cancel", map[string]any{}, nil, true)
+	if err != nil {
+		return err
+	}
+	return writePrettyJSON(stdout, raw)
+}
+
+func cmdRetry(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("retry", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	wait := fs.Bool("wait", false, "Poll until terminal state")
+	outPath := fs.String("o", "", "Download finished video to local file")
+	thumbPath := fs.String("thumb", "", "Download thumbnail JPEG to local file")
+	pollInterval := fs.Duration("poll-interval", 2*time.Second, "Polling interval when --wait is enabled")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	apiURL := fs.String("api-url", "", "Override API base URL")
+	apiKey := fs.String("api-key", "", "Override API key")
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 {
+		return errors.New("usage: cutspec retry [--wait] [-o out.mp4] [--thumb cover.jpg] [--json] <job_id>")
+	}
+	client, err := newClientFromFlags(*apiURL, *apiKey)
+	if err != nil {
+		return err
+	}
+	jobID := strings.TrimSpace(pos[0])
+	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/renders/"+url.PathEscape(jobID)+"/retry", map[string]any{}, nil, true)
+	if err != nil {
+		return err
+	}
+	if !*wait {
+		return writePrettyJSON(stdout, raw)
+	}
+	var created struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil || created.JobID == "" {
+		return writePrettyJSON(stdout, raw)
+	}
+	return pollAndDownload(ctx, client, created.JobID, *pollInterval, *outPath, *thumbPath, *asJSON, stdout, stderr)
 }
 
 func pollAndDownload(ctx context.Context, client *Client, jobID string, interval time.Duration, outPath, thumbPath string, asJSON bool, stdout, stderr io.Writer) error {

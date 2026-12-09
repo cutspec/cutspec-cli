@@ -14,6 +14,8 @@ Complete field-by-field reference for CutSpec Timeline JSON (`schemas/timeline.s
 8. [`widgets[]` — Progress Bar & Audio Waveform](#8-widgets)
 9. [`audio_overlay[]` — BGM, SFX & Auto-Ducking](#9-audio_overlay)
 10. [`captions` — ASS & Route-B (CJK/Emoji) Dynamic Subtitles](#10-captions)
+11. [`timeline[].avatar` — Single-Image Digital Human (MiniMax-H3 Ref2VA)](#11-timelineavatar-modal-gpu--minimax-h3-ref2va)
+12. [TTS Voiceover & Fish Audio `s3-pro` Emotion / Scoped Tags](#12-tts-voiceover--fish-audio-s3-pro-emotion--scoped-tags)
 
 ---
 
@@ -192,8 +194,8 @@ Data-driven visual HUD overlays:
 
 ## 9. `audio_overlay[]` (Max 8)
 
-Background music or sound effects mixed under the main audio:
-- `source`*: key in `sources`
+Background music, sound effects, or inline TTS voiceover mixed under the main audio (provide either `source` or `tts`):
+- `source`: key in `sources` (required unless `tts` is provided)
 - `volume`: `0`–`5` (recommended `0.15`–`0.30` for BGM under speech)
 - `fit_duration`: `stretch_audio`, `trim`, `none`
 - `loop`: boolean (default `false`)

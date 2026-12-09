@@ -259,7 +259,7 @@ func ParseTimeline(raw []byte) (*TimelineSpec, error) {
 	dec.DisallowUnknownFields()
 	var spec TimelineSpec
 	if err := dec.Decode(&spec); err != nil {
-		return nil, fmt.Errorf("decode timeline json: %w", err)
+		return nil, enrichDecodeError(raw, err)
 	}
 	var extra json.RawMessage
 	if err := dec.Decode(&extra); err != io.EOF {
