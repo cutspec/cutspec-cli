@@ -190,6 +190,15 @@
           ],
           "format": "uri",
           "pattern": "^https?://.+"
+        },
+        "cache": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "refresh"
+          ],
+          "default": "auto",
+          "description": "Reuse unchanged intermediate results (TTS, transcription, GPU stages) from earlier renders in this workspace. 'refresh' recomputes them and replaces the cached copies."
         }
       }
     },

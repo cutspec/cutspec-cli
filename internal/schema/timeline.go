@@ -37,6 +37,15 @@ type OutputSpec struct {
 	Audio              *AudioOutputSpec        `json:"audio,omitempty"`
 	Thumbnail          *ThumbnailSpec          `json:"thumbnail,omitempty"`
 	WebhookURL         *string                 `json:"webhook_url,omitempty"`
+	// Cache controls reuse of unchanged intermediate results (TTS, ASR, GPU
+	// stages) from earlier renders: "auto" (default) or "refresh" (recompute
+	// everything and overwrite the cached results).
+	Cache string `json:"cache,omitempty"`
+}
+
+// CacheRefresh reports whether the spec asks to recompute cached stages.
+func (o OutputSpec) CacheRefresh() bool {
+	return o.Cache == "refresh"
 }
 
 type ThumbnailSpec struct {
@@ -73,28 +82,28 @@ type EncodingSpec struct {
 }
 
 type ClipSpec struct {
-	Source        string           `json:"source"`
-	Start         float64          `json:"start"`
-	End           float64          `json:"end"`
-	Crop          string           `json:"crop,omitempty"`
-	Speed         *float64         `json:"speed,omitempty"`
-	Volume        *float64         `json:"volume,omitempty"`
-	Mute          bool             `json:"mute,omitempty"`
-	Motion        string           `json:"motion,omitempty"`
-	Transform     *TransformSpec   `json:"transform,omitempty"`
-	ColorGrade    *ColorGradeSpec  `json:"color_grade,omitempty"`
-	Reverse       bool             `json:"reverse,omitempty"`
-	FreezeEnd     float64          `json:"freeze_end,omitempty"`
-	AudioFadeIn   float64          `json:"audio_fade_in,omitempty"`
-	AudioFadeOut  float64          `json:"audio_fade_out,omitempty"`
-	AudioLeadIn   float64          `json:"audio_lead_in,omitempty"`
-	AudioTailOut  float64          `json:"audio_tail_out,omitempty"`
-	AudioEffects  []string         `json:"audio_effects,omitempty"`
+	Source            string                 `json:"source"`
+	Start             float64                `json:"start"`
+	End               float64                `json:"end"`
+	Crop              string                 `json:"crop,omitempty"`
+	Speed             *float64               `json:"speed,omitempty"`
+	Volume            *float64               `json:"volume,omitempty"`
+	Mute              bool                   `json:"mute,omitempty"`
+	Motion            string                 `json:"motion,omitempty"`
+	Transform         *TransformSpec         `json:"transform,omitempty"`
+	ColorGrade        *ColorGradeSpec        `json:"color_grade,omitempty"`
+	Reverse           bool                   `json:"reverse,omitempty"`
+	FreezeEnd         float64                `json:"freeze_end,omitempty"`
+	AudioFadeIn       float64                `json:"audio_fade_in,omitempty"`
+	AudioFadeOut      float64                `json:"audio_fade_out,omitempty"`
+	AudioLeadIn       float64                `json:"audio_lead_in,omitempty"`
+	AudioTailOut      float64                `json:"audio_tail_out,omitempty"`
+	AudioEffects      []string               `json:"audio_effects,omitempty"`
 	BlurRegions       []BlurRegionSpec       `json:"blur_regions,omitempty"`
 	BackgroundRemoval *BackgroundRemovalSpec `json:"background_removal,omitempty"`
 	Avatar            *AvatarSpec            `json:"avatar,omitempty"`
 	LipSync           *LipSyncSpec           `json:"lip_sync,omitempty"`
-	TransitionOut *TransitionSpec  `json:"transition_out,omitempty"`
+	TransitionOut     *TransitionSpec        `json:"transition_out,omitempty"`
 }
 
 type BlurRegionSpec struct {
@@ -175,22 +184,22 @@ type ChromaKeySpec struct {
 }
 
 type OverlaySpec struct {
-	Source            string         `json:"source"`
-	Start             float64        `json:"start"`
-	End               float64        `json:"end"`
-	Position          string         `json:"position,omitempty"`
-	X                 *int           `json:"x,omitempty"`
-	Y                 *int           `json:"y,omitempty"`
-	Scale             *float64       `json:"scale,omitempty"`
-	Opacity           *float64       `json:"opacity,omitempty"`
-	Margin            *int           `json:"margin,omitempty"`
-	SourceStart       float64        `json:"source_start,omitempty"`
-	ChromaKey         *ChromaKeySpec `json:"chroma_key,omitempty"`
-	Mask              string         `json:"mask,omitempty"`
-	CornerRadius      *int           `json:"corner_radius,omitempty"`
-	FadeIn            float64        `json:"fade_in,omitempty"`
-	FadeOut           float64        `json:"fade_out,omitempty"`
-	EnterAnimation    string         `json:"enter_animation,omitempty"`
+	Source            string                 `json:"source"`
+	Start             float64                `json:"start"`
+	End               float64                `json:"end"`
+	Position          string                 `json:"position,omitempty"`
+	X                 *int                   `json:"x,omitempty"`
+	Y                 *int                   `json:"y,omitempty"`
+	Scale             *float64               `json:"scale,omitempty"`
+	Opacity           *float64               `json:"opacity,omitempty"`
+	Margin            *int                   `json:"margin,omitempty"`
+	SourceStart       float64                `json:"source_start,omitempty"`
+	ChromaKey         *ChromaKeySpec         `json:"chroma_key,omitempty"`
+	Mask              string                 `json:"mask,omitempty"`
+	CornerRadius      *int                   `json:"corner_radius,omitempty"`
+	FadeIn            float64                `json:"fade_in,omitempty"`
+	FadeOut           float64                `json:"fade_out,omitempty"`
+	EnterAnimation    string                 `json:"enter_animation,omitempty"`
 	AnimationDuration *float64               `json:"animation_duration,omitempty"`
 	BlendMode         string                 `json:"blend_mode,omitempty"`
 	BackgroundRemoval *BackgroundRemovalSpec `json:"background_removal,omitempty"`

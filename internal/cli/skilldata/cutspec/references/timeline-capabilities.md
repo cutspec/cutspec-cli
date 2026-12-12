@@ -34,6 +34,7 @@ Optional keys: `split_screen`, `overlays`, `text_overlays`, `widgets`, `audio_ov
 | `resolution` | string | Yes | `^\d+x\d+$` (e.g. `1080x1920`) | — | Width x Height in pixels |
 | `fps` | integer | Yes | `1` – `120` | — | Target output frame rate |
 | `webhook_url` | string\|null | No | Public `https://` URL | `null` | Signed with `X-Signature-256` HMAC-SHA256 |
+| `cache` | string | No | `auto`, `refresh` | `auto` | `auto` reuses unchanged TTS / transcripts / GPU stage results from earlier renders in the workspace at no charge; `refresh` recomputes them and replaces the cached results |
 
 ### `output.color`
 - `target_space`: `sdr_bt709`, `hdr_bt2020_pq`, `hdr_bt2020_hlg`

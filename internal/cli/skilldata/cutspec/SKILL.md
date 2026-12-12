@@ -32,6 +32,20 @@ Follow this sequence for every editing request:
    - **MCP / REST**: Poll `get_render_status` or `GET /v1/renders/{id}` until `COMPLETED` or `FAILED`.
    - Return `output_url` (and `thumbnail_url` if enabled) or the downloaded local file. If a job `FAILED`, reserved credits are automatically refunded 100%—read `error_code`/`error_message`, fix the spec, and resubmit with a **new** `Idempotency-Key`.
 
+## Iterating on a Render (send only the changes)
+
+After the first render, apply every follow-up change ("make the captions yellow", "trim the last clip", "swap the BGM") as a **JSON Patch (RFC 6902) against the previous job** instead of re-sending the whole Timeline JSON:
+
+- **MCP**: `revise_render` with `job_id` (the previous job) and `patch`, e.g. `[{"op": "replace", "path": "/captions/highlight_color", "value": "#FFD400"}]`.
+- **CLI**: `cutspec revise <job_id> --set /captions/highlight_color=#FFD400 --wait -o out.mp4` (or pass a patch file / `-`).
+- **REST**: `POST /v1/renders/{job_id}/revise` with `{"patch": [...]}`.
+
+Rules:
+- Paths are JSON Pointers into the timeline (`/timeline/2/end`, `/text_overlays/0/text`, `/timeline/-` appends). `replace` needs the field to exist; use `add` to set a field the previous timeline did not have.
+- Use `dry_run: true` (CLI `--dry-run`) to see the full revised timeline and `estimated_credits` before submitting. A failing operation returns `422 invalid_patch` naming its index.
+- Stages whose inputs did not change are **reused from the render cache and not charged**: inline TTS, `auto_asr` caption transcripts, `auto_reframe*`, `background_removal`, `avatar`, `lip_sync`, and the RIFE base + interpolation (captions, text cards, widgets and audio overlays are layered after RIFE, so editing them keeps it). `get_render_status` reports the saving in `cache_savings`. This also applies to `render_video` with a full timeline and to `retry_render`.
+- To regenerate on purpose (e.g. a different take of the TTS or an unseeded avatar), set `refresh: true` (CLI `--refresh`, or `output.cache: "refresh"` in a full timeline). A revision does not inherit the previous job's `output.cache`.
+
 ## Platform Capability Matrix
 
 | Category | Capabilities | Timeline JSON Location |

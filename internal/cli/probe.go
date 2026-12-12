@@ -292,4 +292,3 @@ func enrichParseError(parseErr error, schemaBytes []byte) string {
 	}
 	return msg
 }
-

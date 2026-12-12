@@ -59,7 +59,13 @@ cutspec render timeline.json --wait -o out.mp4 --thumb cover.jpg
 cutspec status <job_id> --wait -o out.mp4 --json
 cutspec jobs --limit 20 --json
 cutspec cancel <job_id>
-cutspec retry <job_id> --wait -o out.mp4
+cutspec retry <job_id> --wait -o out.mp4 [--refresh]
+
+# Iterate: new render = previous job's timeline + only the changes (unchanged stages reused, not charged)
+cutspec revise <job_id> --set /captions/highlight_color=#FFD400 --set /timeline/2/end=12.5 --wait -o out.mp4
+cutspec revise <job_id> patch.json --dry-run          # print revised timeline + estimated credits
+echo '[{"op":"remove","path":"/overlays/0"}]' | cutspec revise <job_id> - --wait
+cutspec render timeline.json --refresh --wait         # recompute every stage instead of reusing cached results
 cutspec assets delete <asset_id>
 ```
 
@@ -67,7 +73,7 @@ cutspec assets delete <asset_id>
 
 ## 3. MCP Tools
 
-### Remote HTTP MCP (`https://api.cutspec.dev/mcp`, OAuth 2.1 + API Key) — 16 Tools
+### Remote HTTP MCP (`https://api.cutspec.dev/mcp`, OAuth 2.1 + API Key) — 17 Tools
 1. `init_direct_upload` — Initialize a zero-human Direct-to-R2 upload (`filename`, `size_bytes`, `sha256`, `content_type`) for shell-capable agents; returns `instant_hit: true` or a presigned R2 `PUT` URL + ready-to-run `curl_command`.
 2. `complete_direct_upload` — Finalize `init_direct_upload` (`asset_id`, optional `parts`) to verify R2 object and activate `asset://ast_...`.
 3. `create_upload_link` — Mint a 15-minute browser upload URL (`/u/:token`) for web-only users without local shell access.
@@ -80,13 +86,14 @@ cutspec assets delete <asset_id>
 10. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
 11. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`).
 12. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
-13. `get_render_status` — Poll job status, progress, `actual_credits`, `output_url`, `thumbnail_url` (`job_id`).
+13. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url` (`job_id`).
 14. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately, refunding reserved credits atomically (`job_id`).
-15. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`).
-16. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
+15. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
+16. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
+17. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
 
-### Local stdio MCP (`@cutspec/mcp`) — 13 Tools
-Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `get_transcript`, `generate_tts`, `get_timeline_schema`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
+### Local stdio MCP (`@cutspec/mcp`) — 14 Tools
+Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `get_transcript`, `generate_tts`, `get_timeline_schema`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
 
 ---
 
@@ -110,9 +117,10 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | `POST /v1/renders/validate` | Dry-run validate + estimate | Raw Timeline JSON body; returns `valid`, `estimated_credits`, itemized `credits_breakdown`, `has_gpu_stage`, self-healing `errors` |
 | `POST /v1/renders` | Submit async render (`202`) | Raw Timeline JSON body + `Idempotency-Key` header; returns `remaining_credits` & optional `low_balance_warning` |
 | `GET /v1/renders` | List recent render jobs | Workspace-scoped |
-| `GET /v1/renders/{id}` | Poll render status & URLs | Returns `status`, `progress`, `stages`, `output_url`, `thumbnail_url`, `actual_credits`, `credits_breakdown` |
+| `GET /v1/renders/{id}` | Poll render status & URLs | Returns `status`, `progress`, `stages`, `output_url`, `thumbnail_url`, `actual_credits`, `credits_breakdown`, `cache_savings`, `parent_job_id` |
 | `POST /v1/renders/{id}/cancel` | Cancel active render job | Refunds reserved credits atomically & releases concurrency slot |
-| `POST /v1/renders/{id}/retry` | Retry failed render job | Re-submits original payload (`202 Accepted` with new `job_id`) |
+| `POST /v1/renders/{id}/retry` | Retry failed render job | Re-submits original payload (`202 Accepted` with new `job_id`); optional body `{"refresh": true}` |
+| `POST /v1/renders/{id}/revise` | Re-render with only the changes | `{"patch": [RFC 6902 ops], "dry_run": false, "refresh": false}` + optional `Idempotency-Key`; `202` new job with `parent_job_id`, `200` dry run (`timeline`, `valid`, `estimated_credits`), `422 invalid_patch` (`details[0].index` = failing op) |
 
 ---
 
@@ -140,6 +148,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
     - Lip-Sync (`fast` MuseTalk / `quality` LatentSync / `studio`): **+12 / +20 / +35 credits / sec** (talking segments only when `only_talking_segments: true`)
     - Single-Image Digital Human (`timeline[].avatar`, MiniMax-H3 Ref2VA): **+15 credits / sec**
   - Render jobs reserve `estimated_credits` at submit time and settle `actual_credits` on completion.
+  - **Render cache**: stages whose inputs are unchanged from an earlier render in the same workspace (TTS, caption transcripts, auto-reframe, background removal, avatar, lip-sync, RIFE) are reused and **not charged**; `cache_savings` on the job lists the credits saved per component. Cached results live 7 days after their last use. `output.cache: "refresh"` (or `refresh: true` on revise/retry) recomputes everything.
   - **`FAILED` jobs automatically refund 100% of reserved credits.**
 - **Idempotency**: Repeating `POST /v1/renders` with the same `Idempotency-Key` within 24h returns `200 OK` with the original `job_id` without re-charging.
 - **Common HTTP errors**:

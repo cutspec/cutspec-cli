@@ -16,6 +16,7 @@ Production-verified recipes you can adapt directly. Replace `asset://ast_...` wi
 10. [Inline TTS Voiceover & Fish Audio Zero-Shot Voice Cloning](#10-inline-tts-voiceover-and-voice-cloning)
 11. [GPU AI Background Removal (No Green Screen)](#11-gpu-ai-background-removal)
 12. [GPU AI Face-Tracking Auto-Reframe (9:16)](#12-gpu-ai-auto-reframe)
+13. [Iterating: Revise Caption Style and Trim, Then Re-Render](#13-iterating-revise-and-re-render)
 
 ---
 
@@ -425,3 +426,23 @@ Automatically track the active speaker's face and reframe landscape footage to v
   ]
 }
 ```
+
+---
+
+## 13. Iterating: Revise and Re-Render
+
+After a first render (say job `5f0c…` with TTS voiceover, `auto_asr` captions and `crop: "auto_reframe_9_16"`), the user asks for yellow highlights, a shorter second clip and a new title. Send only the changes:
+
+```json
+[
+  { "op": "replace", "path": "/captions/highlight_color", "value": "#FFD400" },
+  { "op": "replace", "path": "/timeline/1/end", "value": 8.5 },
+  { "op": "replace", "path": "/text_overlays/0/text", "value": "3 Tips in 30s" },
+  { "op": "add", "path": "/captions/max_words_per_line", "value": 2 }
+]
+```
+
+- MCP: `revise_render({ "job_id": "5f0c…", "patch": [...] })`, then poll `get_render_status` on the new `job_id`.
+- CLI: `cutspec revise 5f0c… patch.json --wait -o v2.mp4` (or `--set /captions/highlight_color=#FFD400 --set /timeline/1/end=8.5`).
+
+The TTS audio and the reframed `timeline[0]` are reused and not charged (`cache_savings` shows it). `timeline[1]` changed its trim, so it is reframed again, and the captions are re-transcribed because the timeline audio changed. Add `"refresh": true` (CLI `--refresh`) only when you want new takes of everything.

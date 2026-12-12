@@ -65,6 +65,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = cmdCancel(ctx, rest, stdout, stderr)
 	case "retry":
 		err = cmdRetry(ctx, rest, stdout, stderr)
+	case "revise":
+		err = cmdRevise(ctx, rest, stdin, stdout, stderr)
 	case "jobs":
 		err = cmdJobs(ctx, rest, stdout, stderr)
 	case "skill":
@@ -102,10 +104,11 @@ Commands:
   tts             Synthesize speech audio (Fish Audio / OpenAI-compatible) -> asset://...
   schema          Print canonical Timeline JSON Schema
   validate        Validate Timeline JSON (offline by default, or --remote for credit estimate)
-  render          Submit declarative Timeline JSON (--wait, -o out.mp4, --thumb cover.jpg)
+  render          Submit declarative Timeline JSON (--wait, -o out.mp4, --thumb cover.jpg, --refresh)
   status          Check or poll render job status (supports --wait, -o, --thumb)
   cancel          Cancel an active render job and refund reserved credits
-  retry           Retry a failed render job (--wait, -o out.mp4, --thumb cover.jpg)
+  retry           Retry a failed render job (--wait, -o out.mp4, --thumb cover.jpg, --refresh)
+  revise          Re-render an earlier job with only the changes (JSON Patch or --set)
   jobs            List recent render jobs
   skill           Install embedded CutSpec Agent Skill (add / install / list)
   version         Print CLI version
@@ -830,6 +833,7 @@ func cmdRender(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	idemKey := fs.String("idempotency-key", "", "Custom Idempotency-Key (auto-generated UUID if omitted)")
 	pollInterval := fs.Duration("poll-interval", 2*time.Second, "Polling interval when --wait is enabled")
 	skipValidate := fs.Bool("skip-local-validate", false, "Skip offline schema pre-check")
+	refresh := fs.Bool("refresh", false, "Recompute every stage instead of reusing cached results (sets output.cache to \"refresh\")")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	apiURL := fs.String("api-url", "", "Override API base URL")
 	apiKey := fs.String("api-key", "", "Override API key")
@@ -838,11 +842,16 @@ func cmdRender(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return err
 	}
 	if len(pos) < 1 {
-		return errors.New("usage: cutspec render [--wait] [-o out.mp4] [--thumb cover.jpg] [--json] <timeline.json | ->")
+		return errors.New("usage: cutspec render [--wait] [-o out.mp4] [--thumb cover.jpg] [--refresh] [--json] <timeline.json | ->")
 	}
 	payload, err := readInputJSON(pos[0], stdin)
 	if err != nil {
 		return err
+	}
+	if *refresh {
+		if payload, err = withCacheRefresh(payload); err != nil {
+			return err
+		}
 	}
 
 	if !*skipValidate {
@@ -986,6 +995,7 @@ func cmdRetry(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	fs := flag.NewFlagSet("retry", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	wait := fs.Bool("wait", false, "Poll until terminal state")
+	refresh := fs.Bool("refresh", false, "Recompute every stage instead of reusing cached results")
 	outPath := fs.String("o", "", "Download finished video to local file")
 	thumbPath := fs.String("thumb", "", "Download thumbnail JPEG to local file")
 	pollInterval := fs.Duration("poll-interval", 2*time.Second, "Polling interval when --wait is enabled")
@@ -997,14 +1007,18 @@ func cmdRetry(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 	if len(pos) < 1 {
-		return errors.New("usage: cutspec retry [--wait] [-o out.mp4] [--thumb cover.jpg] [--json] <job_id>")
+		return errors.New("usage: cutspec retry [--wait] [-o out.mp4] [--thumb cover.jpg] [--refresh] [--json] <job_id>")
 	}
 	client, err := newClientFromFlags(*apiURL, *apiKey)
 	if err != nil {
 		return err
 	}
 	jobID := strings.TrimSpace(pos[0])
-	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/renders/"+url.PathEscape(jobID)+"/retry", map[string]any{}, nil, true)
+	retryBody := map[string]any{}
+	if *refresh {
+		retryBody["refresh"] = true
+	}
+	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/renders/"+url.PathEscape(jobID)+"/retry", retryBody, nil, true)
 	if err != nil {
 		return err
 	}
@@ -1031,15 +1045,17 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 			return err
 		}
 		var st struct {
-			Status           string `json:"status"`
-			Progress         int    `json:"progress"`
-			ReservedCredits  int    `json:"reserved_credits"`
-			ActualCredits    int    `json:"actual_credits"`
-			RenderDurationMs int    `json:"render_duration_ms"`
-			OutputURL        string `json:"output_url"`
-			ThumbnailURL     string `json:"thumbnail_url"`
-			ErrorCode        string `json:"error_code"`
-			ErrorMessage     string `json:"error_message"`
+			Status           string         `json:"status"`
+			Progress         int            `json:"progress"`
+			ReservedCredits  int            `json:"reserved_credits"`
+			ActualCredits    int            `json:"actual_credits"`
+			RenderDurationMs int            `json:"render_duration_ms"`
+			OutputURL        string         `json:"output_url"`
+			ThumbnailURL     string         `json:"thumbnail_url"`
+			ErrorCode        string         `json:"error_code"`
+			ErrorMessage     string         `json:"error_message"`
+			ParentJobID      string         `json:"parent_job_id"`
+			CacheSavings     map[string]int `json:"cache_savings"`
 			Stages           []struct {
 				StageName   string     `json:"stage_name"`
 				Status      string     `json:"status"`
@@ -1083,6 +1099,12 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 				resStr = fmt.Sprintf(" (reserved=%d)", st.ReservedCredits)
 			}
 			fmt.Fprintf(stdout, "COMPLETED  job_id=%s  credits=%d%s%s\n", jobID, st.ActualCredits, resStr, durStr)
+			if st.ParentJobID != "" {
+				fmt.Fprintf(stdout, "parent_job_id: %s\n", st.ParentJobID)
+			}
+			if saved := formatCacheSavings(st.CacheSavings); saved != "" {
+				fmt.Fprintf(stdout, "reused from cache (not charged): %s credits\n", saved)
+			}
 			if len(st.Stages) > 0 {
 				var parts []string
 				for _, sg := range st.Stages {

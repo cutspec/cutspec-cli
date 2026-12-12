@@ -119,6 +119,16 @@ func ValidateTimeline(
 		})
 	}
 
+	switch spec.Output.Cache {
+	case "", "auto", "refresh":
+	default:
+		errs = append(errs, ValidationError{
+			Field:   "output.cache",
+			Code:    "INVALID_CACHE_MODE",
+			Message: fmt.Sprintf("output.cache %q is unsupported; allowed values: auto, refresh", spec.Output.Cache),
+		})
+	}
+
 	is4K := false
 	resMatch := resolutionPattern.FindStringSubmatch(spec.Output.Resolution)
 	if resMatch == nil {
