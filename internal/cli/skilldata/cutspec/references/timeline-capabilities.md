@@ -59,9 +59,19 @@ Optional keys: `split_screen`, `overlays`, `text_overlays`, `widgets`, `audio_ov
 - `loudnorm`: boolean (default `false`) — EBU R128 loudness normalization
 - `target_lufs`: number `-24` to `-9` (default `-14`, standard for YouTube/TikTok/Podcasts)
 
+### `output.quality`
+- `final` (default): renders at full `output.resolution`.
+- `draft`: downscales proportionally to `<= 540p` (even dimensions, overlays/widgets/captions/text cards scaled proportionally), encodes with `ultrafast` single-pass at **50% off `base_cpu` credits**, and skips RIFE frame interpolation (0 RIFE credits in draft). Revise `/output/quality` to `"final"` to produce full resolution while reusing cached TTS/ASR/Avatar/Reframe/Matting/Lip-Sync outputs automatically.
+
 ### `output.thumbnail`
 - `enabled`: boolean (default `false`) — extracts a JPEG thumbnail and returns `thumbnail_url` alongside `output_url`
 - `at_seconds`: number `>= 0` — timestamp in the final timeline to capture
+
+### `output.contact_sheet`
+- `enabled`: boolean (default `false`) — exports a tiled JPEG contact sheet of the rendered output (`contact_sheet_url`, 0 extra credits, non-fatal if extraction fails) so multimodal agents can visually verify framing, captions, and safe zones before revising to `final`
+- `columns`: integer `1`–`8` (default `3`)
+- `rows`: integer `1`–`8` (default `2`)
+- `interval_sec`: number `>= 0.25` (omit to evenly span the full output duration)
 
 ---
 
@@ -197,6 +207,7 @@ Data-driven visual HUD overlays:
 
 Background music, sound effects, or inline TTS voiceover mixed under the main audio (provide either `source` or `tts`):
 - `source`: key in `sources` (required unless `tts` is provided)
+- `role`: optional `voiceover` or `bgm` — `voiceover` mixes this track into `auto_asr` caption transcription (useful when passing a pre-generated `/v1/media/tts` `asset://` file); `bgm` explicitly excludes it from ASR. Omit for default auto behavior (inline `tts` included, file tracks excluded).
 - `volume`: `0`–`5` (recommended `0.15`–`0.30` for BGM under speech)
 - `fit_duration`: `stretch_audio`, `trim`, `none`
 - `loop`: boolean (default `false`)

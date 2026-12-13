@@ -1052,6 +1052,7 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 			RenderDurationMs int            `json:"render_duration_ms"`
 			OutputURL        string         `json:"output_url"`
 			ThumbnailURL     string         `json:"thumbnail_url"`
+			ContactSheetURL  string         `json:"contact_sheet_url"`
 			ErrorCode        string         `json:"error_code"`
 			ErrorMessage     string         `json:"error_message"`
 			ParentJobID      string         `json:"parent_job_id"`
@@ -1119,6 +1120,9 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 			fmt.Fprintf(stdout, "output_url: %s\n", st.OutputURL)
 			if st.ThumbnailURL != "" {
 				fmt.Fprintf(stdout, "thumbnail_url: %s\n", st.ThumbnailURL)
+			}
+			if st.ContactSheetURL != "" {
+				fmt.Fprintf(stdout, "contact_sheet_url: %s\n", st.ContactSheetURL)
 			}
 			if localOut != nil {
 				fmt.Fprintf(stdout, "output_file: %s (%.2f MB, %.2fs, %dx%d @ %.2ffps, %s/%s)\n",

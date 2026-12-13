@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
+	"strings"
 
 	"github.com/cutspec/cutspec-cli/schemas"
 )
@@ -31,11 +34,17 @@ type OutputSpec struct {
 	Format             string                  `json:"format"`
 	Resolution         string                  `json:"resolution"`
 	FPS                int                     `json:"fps"`
+	// Quality controls the render fidelity vs speed/cost trade-off:
+	// "final" (default) renders at full output.resolution; "draft" downscales
+	// proportionally to max 540p with ultrafast encoding and 50% off base_cpu
+	// credits so agents can preview and visually inspect before revising to final.
+	Quality            string                  `json:"quality,omitempty"`
 	Color              *ColorSpec              `json:"color,omitempty"`
 	FrameInterpolation *FrameInterpolationSpec `json:"frame_interpolation,omitempty"`
 	Encoding           *EncodingSpec           `json:"encoding,omitempty"`
 	Audio              *AudioOutputSpec        `json:"audio,omitempty"`
 	Thumbnail          *ThumbnailSpec          `json:"thumbnail,omitempty"`
+	ContactSheet       *ContactSheetSpec       `json:"contact_sheet,omitempty"`
 	WebhookURL         *string                 `json:"webhook_url,omitempty"`
 	// Cache controls reuse of unchanged intermediate results (TTS, ASR, GPU
 	// stages) from earlier renders: "auto" (default) or "refresh" (recompute
@@ -48,9 +57,62 @@ func (o OutputSpec) CacheRefresh() bool {
 	return o.Cache == "refresh"
 }
 
+// IsDraft reports whether the spec requests low-cost fast draft/preview mode.
+func (o OutputSpec) IsDraft() bool {
+	return strings.EqualFold(strings.TrimSpace(o.Quality), "draft")
+}
+
+// EffectiveDimensions returns the actual pixel width and height used for video,
+// captions, and text overlays. In "draft" mode, resolutions above 540p on the
+// short edge (or 960px on the long edge) are scaled down proportionally to even
+// dimensions so aspect ratio, safe zones, and caption layout match "final".
+func (o OutputSpec) EffectiveDimensions() (int, int) {
+	w, h := 1080, 1920
+	if wStr, hStr, ok := strings.Cut(strings.TrimSpace(o.Resolution), "x"); ok {
+		if pw, err1 := strconv.Atoi(wStr); err1 == nil && pw > 0 {
+			if ph, err2 := strconv.Atoi(hStr); err2 == nil && ph > 0 {
+				w, h = pw, ph
+			}
+		}
+	}
+	if !o.IsDraft() {
+		return w, h
+	}
+	shortEdge := min(w, h)
+	longEdge := max(w, h)
+	scale := 1.0
+	if shortEdge > 540 {
+		scale = math.Min(scale, 540.0/float64(shortEdge))
+	}
+	if longEdge > 960 {
+		scale = math.Min(scale, 960.0/float64(longEdge))
+	}
+	if scale >= 1.0 {
+		return w, h
+	}
+	even := func(v float64) int {
+		n := int(math.Round(v/2.0)) * 2
+		if n < 16 {
+			n = 16
+		}
+		return n
+	}
+	return even(float64(w) * scale), even(float64(h) * scale)
+}
+
 type ThumbnailSpec struct {
 	Enabled   bool     `json:"enabled"`
 	AtSeconds *float64 `json:"at_seconds,omitempty"`
+}
+
+// ContactSheetSpec enables automatic generation of a tiled JPEG contact sheet
+// of the rendered output video (returned as contact_sheet_url) so multimodal
+// agents can visually inspect framing, captions, and safe zones before revising.
+type ContactSheetSpec struct {
+	Enabled     bool    `json:"enabled"`
+	Columns     int     `json:"columns,omitempty"`
+	Rows        int     `json:"rows,omitempty"`
+	IntervalSec float64 `json:"interval_sec,omitempty"`
 }
 
 type AudioOutputSpec struct {
@@ -231,6 +293,11 @@ type AudioTTSSpec struct {
 type AudioOverlay struct {
 	Source      string        `json:"source,omitempty"`
 	TTS         *AudioTTSSpec `json:"tts,omitempty"`
+	// Role disambiguates speech tracks from background music for auto-captions:
+	// "voiceover" always mixes this track into ASR transcription (including
+	// pre-generated /v1/media/tts asset:// files); "bgm" always excludes it;
+	// empty (default) auto-includes inline tts tracks and excludes file tracks.
+	Role        string        `json:"role,omitempty"`
 	Volume      *float64      `json:"volume,omitempty"`
 	FitDuration string        `json:"fit_duration,omitempty"`
 	Loop        bool          `json:"loop,omitempty"`

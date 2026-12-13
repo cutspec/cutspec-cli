@@ -129,6 +129,40 @@ func ValidateTimeline(
 		})
 	}
 
+	switch strings.ToLower(strings.TrimSpace(spec.Output.Quality)) {
+	case "", "final", "draft":
+	default:
+		errs = append(errs, ValidationError{
+			Field:   "output.quality",
+			Code:    "INVALID_QUALITY",
+			Message: fmt.Sprintf("output.quality %q is unsupported; allowed values: final, draft", spec.Output.Quality),
+		})
+	}
+
+	if cs := spec.Output.ContactSheet; cs != nil && cs.Enabled {
+		if cs.Columns != 0 && (cs.Columns < 1 || cs.Columns > 8) {
+			errs = append(errs, ValidationError{
+				Field:   "output.contact_sheet.columns",
+				Code:    "INVALID_CONTACT_SHEET",
+				Message: fmt.Sprintf("output.contact_sheet.columns %d must be between 1 and 8", cs.Columns),
+			})
+		}
+		if cs.Rows != 0 && (cs.Rows < 1 || cs.Rows > 8) {
+			errs = append(errs, ValidationError{
+				Field:   "output.contact_sheet.rows",
+				Code:    "INVALID_CONTACT_SHEET",
+				Message: fmt.Sprintf("output.contact_sheet.rows %d must be between 1 and 8", cs.Rows),
+			})
+		}
+		if cs.IntervalSec != 0 && cs.IntervalSec < 0.25 {
+			errs = append(errs, ValidationError{
+				Field:   "output.contact_sheet.interval_sec",
+				Code:    "INVALID_CONTACT_SHEET",
+				Message: fmt.Sprintf("output.contact_sheet.interval_sec %.2f must be >= 0.25", cs.IntervalSec),
+			})
+		}
+	}
+
 	is4K := false
 	resMatch := resolutionPattern.FindStringSubmatch(spec.Output.Resolution)
 	if resMatch == nil {
@@ -1088,6 +1122,15 @@ func ValidateTimeline(
 				Message: fmt.Sprintf("audio_overlay #%d references unknown source %q", i+1, ao.Source),
 			})
 		}
+		switch strings.ToLower(strings.TrimSpace(ao.Role)) {
+		case "", "voiceover", "bgm":
+		default:
+			errs = append(errs, ValidationError{
+				Field:   fmt.Sprintf("audio_overlay[%d].role", i),
+				Code:    "INVALID_AUDIO_ROLE",
+				Message: fmt.Sprintf("audio_overlay #%d role %q must be voiceover or bgm", i+1, ao.Role),
+			})
+		}
 		if ao.Volume != nil && (*ao.Volume < 0 || *ao.Volume > 5) {
 			errs = append(errs, ValidationError{
 				Field:   fmt.Sprintf("audio_overlay[%d].volume", i),
@@ -1258,7 +1301,7 @@ func HasGPUStage(spec *TimelineSpec) bool {
 	if spec == nil {
 		return false
 	}
-	if spec.Output.FrameInterpolation != nil && spec.Output.FrameInterpolation.Enabled {
+	if !spec.Output.IsDraft() && spec.Output.FrameInterpolation != nil && spec.Output.FrameInterpolation.Enabled {
 		return true
 	}
 	for _, clip := range spec.Timeline {
