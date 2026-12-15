@@ -458,12 +458,14 @@ Translate a talking-head video (e.g. Chinese → English) while keeping each spe
 
 ```json
 { "segments": [
-  { "id": "s001", "speaker": 0, "start": 0.42, "end": 3.68, "slot_end": 4.40, "source_text": "大家好，今天聊聊我们踩过的坑。", "budget_syllables": 13 },
+  { "id": "s001", "speaker": 0, "start": 0.42, "end": 3.68, "slot_end": 4.40, "source_text": "大家好，今天聊聊我们踩过的坑。", "budget_syllables": 13, "pauses": [{ "at": 1.05, "resume": 1.38 }] },
   { "id": "s002", "speaker": 0, "start": 4.52, "end": 8.10, "slot_end": 8.95, "source_text": "这个功能我们做了三个月。", "budget_syllables": 15 }
 ] }
 ```
 
-**Step 2 — translate.** Add a `text` to every segment, aiming for about `budget_syllables` English syllables (natural, slightly shorter is better than longer). Keep `id`, `speaker`, `start`, `end`, `slot_end`, `source_text` unchanged.
+**Step 2 — translate.** Add a `text` to every segment, aiming for about `budget_syllables` English syllables (natural, slightly shorter is better than longer). Keep `id`, `speaker`, `start`, `end`, `slot_end`, `source_text`, `pauses` unchanged. A segment with `pauses` has that many mid-sentence pauses: where natural, put as many commas in the translation ("Hi all, today: the traps we hit.") and each phrase will start when the speaker resumes.
+
+Or let the platform translate (managed mode, still 0 credits): `plan_dub({ ..., "translate": true, "glossary": { "剪映": "CapCut" } })` (CLI: `--translate [--glossary terms.json]`) returns every segment with a budget-fitted `text`. Review it, then render with `"fit": { "rewrite": true }` so any line that still does not fit is shortened automatically instead of spilling.
 
 **Step 3 — render.** The dubbed video must be `timeline[0]` and appear only once; segment times are in source-video seconds.
 
@@ -478,7 +480,7 @@ Translate a talking-head video (e.g. Chinese → English) while keeping each spe
     "source": "talk",
     "target_lang": "en",
     "segments": [
-      { "id": "s001", "speaker": 0, "start": 0.42, "end": 3.68, "slot_end": 4.40, "source_text": "大家好，今天聊聊我们踩过的坑。", "text": "Hi all, today: the traps we hit.", "budget_syllables": 13 },
+      { "id": "s001", "speaker": 0, "start": 0.42, "end": 3.68, "slot_end": 4.40, "source_text": "大家好，今天聊聊我们踩过的坑。", "text": "Hi all, today: the traps we hit.", "budget_syllables": 13, "pauses": [{ "at": 1.05, "resume": 1.38 }] },
       { "id": "s002", "speaker": 0, "start": 4.52, "end": 8.10, "slot_end": 8.95, "source_text": "这个功能我们做了三个月。", "text": "We spent three months building this feature.", "budget_syllables": 15 }
     ]
   },
@@ -487,12 +489,14 @@ Translate a talking-head video (e.g. Chinese → English) while keeping each spe
 ```
 
 - Leave `lip_sync.audio_source` empty: the dub voice track drives it. Without `lip_sync` you get a voice-over dub with original mouths.
-- `voice` defaults to `{ "mode": "clone" }` (each speaker cloned from their original speech; `preset` + `voice` uses one stock voice). `keep_background` defaults to `true` (Demucs separation, 1 credit/sec). `fit: { "max_tempo": 1.15, "overflow": "spill" }` are the defaults; `"overflow": "fail"` fails the job instead of letting a line run late.
+- `voice` defaults to `{ "mode": "clone" }` (each speaker cloned from their original speech; `preset` + `voice` uses one stock voice; in clone mode `voice` is the fallback for a speaker with under 3s of speech). Give one speaker a different voice with `"speakers": [{ "id": 1, "voice": { "mode": "preset", "voice": "<id>" } }]`. `keep_background` defaults to `true` (Demucs separation, 1 credit/sec). `fit: { "max_tempo": 1.15, "overflow": "spill", "rewrite": false }` are the defaults; `"overflow": "fail"` fails the job instead of letting a line run late; `"rewrite": true` shortens overflowing lines with the managed model first; `"overflow": "stretch_video"` (+ `"max_stretch": 1.25`) slows the video while a too-long sentence is spoken instead of pushing later lines (the clip gets longer, so use it on single-clip dubs without timed overlays); `"align_pauses": false` turns phrase-by-phrase voicing off.
+- Several people in frame: add a `face` point per speaker (`"speakers": [{ "id": 0, "face": { "x": 0.32, "y": 0.35 } }, { "id": 1, "face": { "x": 0.71, "y": 0.38 } }]`) so lip-sync only changes the face of whoever is speaking.
+- With `captions.auto_asr` on a single dubbed clip, captions come straight from the dub lines and timings (no ASR).
 
-**Step 4 — check and revise.** In `get_render_status`, the `DUBBING` stage `metrics.dub` lists each line's `fit` (`method`: `none` / `tempo` / `tts_speed` / `spill`, `tempo`, `flags`: `overflow` / `pushed` / `underfill` / `truncated`) plus `measured_voice_rate`. Shorten lines flagged `overflow` (or lengthen `underfill` ones) and revise only those:
+**Step 4 — check and revise.** In `get_render_status`, the `DUBBING` stage `metrics.dub` lists each line's `text` and `fit` (`method`: `none` / `tempo` / `tts_speed` / `rewrite` / `spill`, `tempo`, `flags`: `overflow` / `pushed` / `underfill` / `truncated`; rewritten lines also carry `original_text`), `speakers` (`mode`, `reference_sec`, `similarity`, `flags`: `clone_fallback` / `weak_reference` / `clone_low_similarity`) and `measured_voice_rate`; `pause_aligned` lines also carry `phrase_starts`, stretched ones `video_stretch`. Shorten lines flagged `overflow` (or lengthen `underfill` ones) and revise only those:
 
 ```json
 [ { "op": "replace", "path": "/dub/segments/1/text", "value": "Three months on this feature." } ]
 ```
 
-Unchanged lines and the background separation are reused from the cache and not charged again. Pass `measured_voice_rate` as `voice_rate` to `plan_dub` next time for tighter budgets.
+Unchanged lines, the background separation and the lip-sync chunks away from the changed line are reused from the cache and not charged again. Pass `measured_voice_rate` as `voice_rate` to `plan_dub` next time for tighter budgets.

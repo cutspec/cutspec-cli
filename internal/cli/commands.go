@@ -601,6 +601,8 @@ func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	lang := fs.String("language", "", "Optional spoken-language hint (e.g. zh)")
 	target := fs.String("target-lang", "", "Target language code (default en)")
 	rate := fs.Float64("voice-rate", 0, "Target voice speed in syllables/second for budgets (2-8, default 4.2)")
+	translate := fs.Bool("translate", false, "Also translate every segment on the platform (managed mode), fitted to its budget")
+	glossaryFile := fs.String("glossary", "", "With --translate: JSON file mapping source terms to fixed translations")
 	apiURL := fs.String("api-url", "", "Override API base URL")
 	apiKey := fs.String("api-key", "", "Override API key")
 	pos, err := parseInterspersed(fs, args)
@@ -608,7 +610,7 @@ func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	if len(pos) < 1 {
-		return errors.New("usage: cutspec dub-plan [--language zh] [--target-lang en] [--voice-rate 4.2] <source>")
+		return errors.New("usage: cutspec dub-plan [--language zh] [--target-lang en] [--voice-rate 4.2] [--translate [--glossary terms.json]] <source>")
 	}
 	if *rate != 0 && (*rate < 2 || *rate > 8) {
 		return errors.New("--voice-rate must be between 2 and 8 syllables per second")
@@ -618,6 +620,9 @@ func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	// Output is always JSON (the plan is meant to be edited); upload progress goes to stderr.
+	// Transcription plus managed translation of a long video can take
+	// minutes (the API allows up to 11).
+	client.HTTPClient.Timeout = 11 * time.Minute
 	src, uploaded, err := resolveSource(ctx, client, pos[0], stderr, false)
 	if err != nil {
 		return err
@@ -631,6 +636,23 @@ func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	}
 	if *rate != 0 {
 		payload["voice_rate"] = *rate
+	}
+	if *translate {
+		payload["translate"] = true
+	}
+	if *glossaryFile != "" {
+		if !*translate {
+			return errors.New("--glossary needs --translate")
+		}
+		b, err := os.ReadFile(*glossaryFile)
+		if err != nil {
+			return fmt.Errorf("read --glossary: %w", err)
+		}
+		var g map[string]string
+		if err := json.Unmarshal(b, &g); err != nil {
+			return fmt.Errorf("--glossary must be a JSON object of source term -> translation: %w", err)
+		}
+		payload["glossary"] = g
 	}
 	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/media/dub-plan", payload, nil, true)
 	if err != nil {

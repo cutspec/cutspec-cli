@@ -567,18 +567,6 @@
                 "type": "boolean",
                 "default": true
               }
-            },
-            "if": {
-              "properties": {
-                "enabled": {
-                  "const": true
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "audio_source"
-              ]
             }
           },
           "transition_out": {
@@ -1258,6 +1246,29 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Informational length target from the plan"
+              },
+              "pauses": {
+                "type": "array",
+                "maxItems": 20,
+                "description": "Silent gaps inside the original sentence (from the plan); with fit.align_pauses the phrase after a matching comma starts when the speaker resumes",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "at",
+                    "resume"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "resume": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                }
               }
             }
           }
@@ -1285,10 +1296,79 @@
             },
             "voice": {
               "type": "string",
-              "description": "Preset voice id (mode preset only)"
+              "description": "Preset voice id (mode preset). In clone mode: fallback preset (e.g. a Fish Audio reference_id) for a speaker with under 3 seconds of original speech"
             },
             "model": {
               "type": "string"
+            }
+          }
+        },
+        "speakers": {
+          "type": "array",
+          "maxItems": 16,
+          "description": "Per-speaker settings (by segment speaker id): voice replaces dub.voice for that speaker; face marks where the speaker is in the frame so lip-sync only changes that face when several people are visible",
+          "items": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 15
+              },
+              "voice": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "clone",
+                      "preset"
+                    ],
+                    "default": "clone"
+                  },
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "fish_audio",
+                      "openai_compat"
+                    ]
+                  },
+                  "voice": {
+                    "type": "string",
+                    "description": "Preset voice id (mode preset), or the fallback preset when this speaker has too little speech to clone"
+                  },
+                  "model": {
+                    "type": "string"
+                  }
+                }
+              },
+              "face": {
+                "type": "object",
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false,
+                "description": "A point on the speaker's face as fractions of the frame (0-1, from the top-left)",
+                "properties": {
+                  "x": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "y": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
             }
           }
         },
@@ -1307,10 +1387,28 @@
               "type": "string",
               "enum": [
                 "spill",
+                "stretch_video",
                 "fail"
               ],
               "default": "spill",
-              "description": "A line still too long: spill into the following pause (pushing later lines) or fail the render"
+              "description": "A line still too long: spill into the following pause (pushing later lines), stretch_video (slow the video while the sentence is spoken, up to max_stretch, then spill the rest) or fail the render"
+            },
+            "max_stretch": {
+              "type": "number",
+              "minimum": 1.0,
+              "maximum": 1.5,
+              "default": 1.25,
+              "description": "With stretch_video: the most a sentence's video is slowed (1.25 = up to 25% longer)"
+            },
+            "align_pauses": {
+              "type": "boolean",
+              "default": true,
+              "description": "Voice the phrases of a line separately so the phrase after a comma starts where the original speaker resumes after a pause"
+            },
+            "rewrite": {
+              "type": "boolean",
+              "default": false,
+              "description": "Shorten lines still too long after speeding up with the managed translation model (up to two rounds) before spilling; rewritten text is reported in the DUBBING metrics"
             }
           }
         },

@@ -13,6 +13,8 @@ const (
 	MaxDubSpeakers       = 16
 	MinDubMaxTempo       = 1.0
 	MaxDubMaxTempo       = 1.3
+	MaxDubMaxStretch     = 1.5
+	MaxDubPauses         = 20
 )
 
 // DubClipIndex returns the index of the timeline clip dubbed by spec.Dub, or -1.
@@ -147,6 +149,17 @@ func validateDub(spec *TimelineSpec) []ValidationError {
 		if s.SlotEnd != 0 && s.SlotEnd < s.End {
 			add(f+".slot_end", "INVALID_DUB_SLOT", "%s.slot_end %.3f must be >= end %.3f", f, s.SlotEnd, s.End)
 		}
+		if len(s.Pauses) > MaxDubPauses {
+			errs = append(errs, tooMany(f+".pauses", len(s.Pauses), MaxDubPauses))
+		}
+		prevPause := s.Start
+		for j, p := range s.Pauses {
+			if p.At < prevPause || p.Resume <= p.At || p.Resume > s.End {
+				add(fmt.Sprintf("%s.pauses[%d]", f, j), "INVALID_DUB_PAUSE", "%s.pauses[%d] [%.3f, %.3f] must be sorted, inside the segment and have resume > at", f, j, p.At, p.Resume)
+				break
+			}
+			prevPause = p.Resume
+		}
 		if s.Speaker < 0 || s.Speaker >= MaxDubSpeakers {
 			add(f+".speaker", "INVALID_DUB_SPEAKER", "%s.speaker must be between 0 and %d", f, MaxDubSpeakers-1)
 		}
@@ -158,24 +171,35 @@ func validateDub(spec *TimelineSpec) []ValidationError {
 		}
 	}
 
-	if v := d.Voice; v != nil {
-		mode := strings.ToLower(strings.TrimSpace(v.Mode))
-		switch mode {
-		case "", "clone", "preset":
-		default:
-			add("dub.voice.mode", "INVALID_DUB_VOICE_MODE", "dub.voice.mode %q must be clone or preset", v.Mode)
+	if d.Voice != nil {
+		errs = append(errs, validateDubVoice("dub.voice", d.Voice)...)
+	}
+	seenSpk := map[int]bool{}
+	for i, sp := range d.Speakers {
+		f := fmt.Sprintf("dub.speakers[%d]", i)
+		if sp.ID < 0 || sp.ID >= MaxDubSpeakers {
+			add(f+".id", "INVALID_DUB_SPEAKER", "%s.id must be between 0 and %d", f, MaxDubSpeakers-1)
+		} else if seenSpk[sp.ID] {
+			add(f+".id", "DUPLICATE_DUB_SPEAKER", "%s.id %d is listed twice", f, sp.ID)
 		}
-		switch v.Provider {
-		case "", "auto", "fish_audio", "openai_compat":
-		default:
-			add("dub.voice.provider", "INVALID_TTS_PROVIDER", "dub.voice.provider %q must be auto, fish_audio or openai_compat", v.Provider)
+		seenSpk[sp.ID] = true
+		if sp.Voice == nil && sp.Face == nil {
+			add(f, "EMPTY_DUB_SPEAKER", "%s needs a voice or a face", f)
 		}
-		if mode != "preset" && v.Provider == "openai_compat" {
-			add("dub.voice.provider", "DUB_CLONE_UNSUPPORTED", "voice cloning needs fish_audio; use voice.mode \"preset\" with openai_compat")
+		if sp.Voice != nil {
+			errs = append(errs, validateDubVoice(f+".voice", sp.Voice)...)
 		}
-		if mode != "preset" && strings.TrimSpace(v.Voice) != "" {
-			add("dub.voice.voice", "DUB_VOICE_IGNORED", "dub.voice.voice is only used with voice.mode \"preset\"")
+		if fc := sp.Face; fc != nil && (fc.X < 0 || fc.X > 1 || fc.Y < 0 || fc.Y > 1) {
+			add(f+".face", "INVALID_DUB_FACE", "%s.face x and y are fractions of the frame between 0 and 1", f)
 		}
+		if sp.Face != nil && clipIdx >= 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(spec.Timeline[clipIdx].Crop)), "auto_reframe") {
+			// Reframing crops the frame before lip-sync, so face points would
+			// no longer match the picture.
+			add(f+".face", "DUB_FACE_WITH_REFRAME", "%s.face cannot be used when the dubbed clip uses auto_reframe crop", f)
+		}
+	}
+	if len(d.Speakers) > MaxDubSpeakers {
+		errs = append(errs, tooMany("dub.speakers", len(d.Speakers), MaxDubSpeakers))
 	}
 
 	if ft := d.Fit; ft != nil {
@@ -183,10 +207,35 @@ func validateDub(spec *TimelineSpec) []ValidationError {
 			add("dub.fit.max_tempo", "INVALID_DUB_MAX_TEMPO", "dub.fit.max_tempo %.2f must be between %.1f and %.1f", *ft.MaxTempo, MinDubMaxTempo, MaxDubMaxTempo)
 		}
 		switch ft.Overflow {
-		case "", "spill", "fail":
+		case "", "spill", "fail", "stretch_video":
 		default:
-			add("dub.fit.overflow", "INVALID_DUB_OVERFLOW", "dub.fit.overflow %q must be spill or fail", ft.Overflow)
+			add("dub.fit.overflow", "INVALID_DUB_OVERFLOW", "dub.fit.overflow %q must be spill, stretch_video or fail", ft.Overflow)
 		}
+		if ft.MaxStretch != nil && (*ft.MaxStretch < 1 || *ft.MaxStretch > MaxDubMaxStretch) {
+			add("dub.fit.max_stretch", "INVALID_DUB_MAX_STRETCH", "dub.fit.max_stretch %.2f must be between 1.0 and %.1f", *ft.MaxStretch, MaxDubMaxStretch)
+		}
+	}
+	return errs
+}
+
+func validateDubVoice(field string, v *DubVoice) []ValidationError {
+	var errs []ValidationError
+	add := func(f, code, msg string, args ...any) {
+		errs = append(errs, ValidationError{Field: f, Code: code, Message: fmt.Sprintf(msg, args...)})
+	}
+	mode := strings.ToLower(strings.TrimSpace(v.Mode))
+	switch mode {
+	case "", "clone", "preset":
+	default:
+		add(field+".mode", "INVALID_DUB_VOICE_MODE", "%s.mode %q must be clone or preset", field, v.Mode)
+	}
+	switch v.Provider {
+	case "", "auto", "fish_audio", "openai_compat":
+	default:
+		add(field+".provider", "INVALID_TTS_PROVIDER", "%s.provider %q must be auto, fish_audio or openai_compat", field, v.Provider)
+	}
+	if mode != "preset" && v.Provider == "openai_compat" {
+		add(field+".provider", "DUB_CLONE_UNSUPPORTED", "voice cloning needs fish_audio; use %s.mode \"preset\" with openai_compat", field)
 	}
 	return errs
 }

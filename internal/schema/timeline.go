@@ -41,6 +41,7 @@ type DubSpec struct {
 	TargetLang string       `json:"target_lang,omitempty"`
 	Segments   []DubSegment `json:"segments"`
 	Voice      *DubVoice    `json:"voice,omitempty"`
+	Speakers   []DubSpeaker `json:"speakers,omitempty"`
 	Fit        *DubFit      `json:"fit,omitempty"`
 	// KeepBackground separates the original music/ambience from the voice
 	// (Demucs on GPU) and mixes it back under the dub. Default true.
@@ -65,16 +66,43 @@ type DubSegment struct {
 	SourceText string  `json:"source_text,omitempty"`
 	// BudgetSyllables is informational (from the plan); it is not enforced.
 	BudgetSyllables int `json:"budget_syllables,omitempty"`
+	// Pauses are silent gaps inside the original sentence (from the plan). With
+	// fit.align_pauses the phrase of the translation after a matching clause
+	// break starts when the original speaker resumes.
+	Pauses []DubPause `json:"pauses,omitempty"`
+}
+
+// DubPause is a silent gap inside an original sentence, in source seconds.
+type DubPause struct {
+	At     float64 `json:"at"`
+	Resume float64 `json:"resume"`
 }
 
 // DubVoice selects how the dub is voiced.
 type DubVoice struct {
 	// Mode is "clone" (default: each speaker's own voice, cloned from the
-	// original speech) or "preset" (one fixed voice for every speaker).
+	// original speech) or "preset" (a fixed voice).
 	Mode     string `json:"mode,omitempty"`
 	Provider string `json:"provider,omitempty"`
-	Voice    string `json:"voice,omitempty"`
-	Model    string `json:"model,omitempty"`
+	// Voice is the preset voice (mode preset), or in clone mode the fallback
+	// preset used for a speaker with too little original speech to clone.
+	Voice string `json:"voice,omitempty"`
+	Model string `json:"model,omitempty"`
+}
+
+// DubSpeaker sets the voice and on-screen face of one speaker.
+type DubSpeaker struct {
+	ID    int       `json:"id"`
+	Voice *DubVoice `json:"voice,omitempty"`
+	// Face locates the speaker in the frame when several people are visible:
+	// lip-sync then only changes the face nearest this point during their lines.
+	Face *DubFace `json:"face,omitempty"`
+}
+
+// DubFace is a point on a speaker's face, as fractions of the frame (0-1).
+type DubFace struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
 }
 
 // DubFit tunes how lines are fitted into their time windows.
@@ -82,8 +110,25 @@ type DubFit struct {
 	// MaxTempo is the largest pitch-preserving speed-up applied (1.0-1.3, default 1.15).
 	MaxTempo *float64 `json:"max_tempo,omitempty"`
 	// Overflow is what happens when a line is still too long: "spill" (default,
-	// run into the following pause and push later lines) or "fail".
+	// run into the following pause and push later lines), "stretch_video" (slow
+	// the video down while the sentence is spoken, then spill any remainder) or
+	// "fail".
 	Overflow string `json:"overflow,omitempty"`
+	// MaxStretch is the most the video is slowed with stretch_video (1.0-1.5,
+	// default 1.25: the sentence lasts at most 25% longer).
+	MaxStretch *float64 `json:"max_stretch,omitempty"`
+	// Rewrite lets the render shorten lines that are still too long after
+	// speeding up, with the managed translation model (at most two rounds).
+	// Rewritten lines are reported in the DUBBING stage metrics.
+	Rewrite bool `json:"rewrite,omitempty"`
+	// AlignPauses voices the phrases of a line separately so each starts after
+	// the matching pause of the original sentence (default true; needs pauses).
+	AlignPauses *bool `json:"align_pauses,omitempty"`
+}
+
+// AlignsPauses reports whether phrase/pause alignment is on (default true).
+func (f *DubFit) AlignsPauses() bool {
+	return f == nil || f.AlignPauses == nil || *f.AlignPauses
 }
 
 type OutputSpec struct {

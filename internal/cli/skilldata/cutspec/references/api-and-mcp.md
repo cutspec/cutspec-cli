@@ -45,7 +45,7 @@ cutspec inspect clip.mp4 [--remote] --json
 cutspec silences clip.mp4 --noise-db -35 --min-duration 0.5 --json
 cutspec contact-sheet clip.mp4 --interval 2 --columns 4 --rows 3 -o sheet.jpg --json
 cutspec transcript clip.mp4 --language en --json
-cutspec dub-plan talk.mp4 --language zh --target-lang en [--voice-rate 4.2] > plan.json   # video translation plan (always JSON)
+cutspec dub-plan talk.mp4 --language zh --target-lang en [--voice-rate 4.2] [--translate [--glossary terms.json]] > plan.json   # video translation plan (always JSON)
 
 # TTS Voiceover Synthesis (Fish Audio s3-pro + OpenAI-compatible /audio/speech) -> asset://...
 cutspec tts "Hello from CutSpec" [--provider auto|fish_audio|openai_compat] [--voice ...] [--speed 1.0] [--ref-audio sample.wav --ref-text "Exact transcript"] [-o voice.mp3] --json
@@ -83,7 +83,7 @@ cutspec assets delete <asset_id>
 6. `detect_silences` — Detect silent spans (`source`, `noise_db`, `min_duration`). 0 credits.
 7. `extract_contact_sheet` — Generate tiled JPEG contact sheet (`source`, `interval_sec`, `columns`, `rows`). 0 credits.
 8. `get_transcript` — Word-level ASR transcript (`source`, optional `language`). 0 credits.
-9. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds) and `budget_syllables` (`source`, optional `language`, `target_lang`, `voice_rate`). Translate each `source_text` into `text` near its budget, then `render_video` with `timeline.dub`. 0 credits.
+9. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds), `budget_syllables` and mid-sentence `pauses` (`source`, optional `language`, `target_lang`, `voice_rate`, `translate`, `glossary`). Translate each `source_text` into `text` near its budget (or pass `translate: true` for platform translations already fitted to the budgets), then `render_video` with `timeline.dub`. 0 credits.
 10. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (15 credits / 1,000 UTF-8 bytes).
 11. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
 12. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`).
@@ -115,7 +115,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | `POST /v1/media/silences` | Detect silent intervals | `{"source", "noise_db": -35, "min_duration": 0.5}` |
 | `POST /v1/media/contact-sheet` | Extract keyframe grid | `{"source", "interval_sec": 2, "columns": 4, "rows": 3}` |
 | `POST /v1/media/transcript` | Word-level ASR transcript | `{"source", "language": "en"}` |
-| `POST /v1/media/dub-plan` | Dub plan for video translation: diarized sentences with time windows and syllable budgets | `{"source", "language": "zh", "target_lang": "en", "voice_rate": 4.2}` |
+| `POST /v1/media/dub-plan` | Dub plan for video translation: diarized sentences with time windows and syllable budgets | `{"source", "language": "zh", "target_lang": "en", "voice_rate": 4.2, "translate": false, "glossary": {}}` |
 | `POST /v1/media/tts` | Synthesize TTS voiceover -> `asset://...` | `{"text", "provider": "auto|fish_audio|openai_compat", "voice", "model", "speed", "format", "reference_audio"}` |
 | `POST /v1/renders/validate` | Dry-run validate + estimate | Raw Timeline JSON body; returns `valid`, `estimated_credits`, itemized `credits_breakdown`, `has_gpu_stage`, self-healing `errors` |
 | `POST /v1/renders` | Submit async render (`202`) | Raw Timeline JSON body + `Idempotency-Key` header; returns `remaining_credits` & optional `low_balance_warning` |
