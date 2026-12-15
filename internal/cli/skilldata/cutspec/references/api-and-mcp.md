@@ -45,6 +45,7 @@ cutspec inspect clip.mp4 [--remote] --json
 cutspec silences clip.mp4 --noise-db -35 --min-duration 0.5 --json
 cutspec contact-sheet clip.mp4 --interval 2 --columns 4 --rows 3 -o sheet.jpg --json
 cutspec transcript clip.mp4 --language en --json
+cutspec dub-plan talk.mp4 --language zh --target-lang en [--voice-rate 4.2] > plan.json   # video translation plan (always JSON)
 
 # TTS Voiceover Synthesis (Fish Audio s3-pro + OpenAI-compatible /audio/speech) -> asset://...
 cutspec tts "Hello from CutSpec" [--provider auto|fish_audio|openai_compat] [--voice ...] [--speed 1.0] [--ref-audio sample.wav --ref-text "Exact transcript"] [-o voice.mp3] --json
@@ -73,7 +74,7 @@ cutspec assets delete <asset_id>
 
 ## 3. MCP Tools
 
-### Remote HTTP MCP (`https://api.cutspec.dev/mcp`, OAuth 2.1 + API Key) — 17 Tools
+### Remote HTTP MCP (`https://api.cutspec.dev/mcp`, OAuth 2.1 + API Key) — 18 Tools
 1. `init_direct_upload` — Initialize a zero-human Direct-to-R2 upload (`filename`, `size_bytes`, `sha256`, `content_type`) for shell-capable agents; returns `instant_hit: true` or a presigned R2 `PUT` URL + ready-to-run `curl_command`.
 2. `complete_direct_upload` — Finalize `init_direct_upload` (`asset_id`, optional `parts`) to verify R2 object and activate `asset://ast_...`.
 3. `create_upload_link` — Mint a 15-minute browser upload URL (`/u/:token`) for web-only users without local shell access.
@@ -82,18 +83,19 @@ cutspec assets delete <asset_id>
 6. `detect_silences` — Detect silent spans (`source`, `noise_db`, `min_duration`). 0 credits.
 7. `extract_contact_sheet` — Generate tiled JPEG contact sheet (`source`, `interval_sec`, `columns`, `rows`). 0 credits.
 8. `get_transcript` — Word-level ASR transcript (`source`, optional `language`). 0 credits.
-9. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (15 credits / 1,000 UTF-8 bytes).
-10. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
-11. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`).
-12. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
-13. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url` (`job_id`).
-14. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately, refunding reserved credits atomically (`job_id`).
-15. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
-16. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
-17. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
+9. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds) and `budget_syllables` (`source`, optional `language`, `target_lang`, `voice_rate`). Translate each `source_text` into `text` near its budget, then `render_video` with `timeline.dub`. 0 credits.
+10. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (15 credits / 1,000 UTF-8 bytes).
+11. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
+12. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`).
+13. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
+14. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url` (`job_id`).
+15. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately, refunding reserved credits atomically (`job_id`).
+16. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
+17. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
+18. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
 
-### Local stdio MCP (`@cutspec/mcp`) — 14 Tools
-Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `get_transcript`, `generate_tts`, `get_timeline_schema`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
+### Local stdio MCP (`@cutspec/mcp`) — 15 Tools
+Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `get_transcript`, `plan_dub`, `generate_tts`, `get_timeline_schema`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
 
 ---
 
@@ -113,6 +115,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | `POST /v1/media/silences` | Detect silent intervals | `{"source", "noise_db": -35, "min_duration": 0.5}` |
 | `POST /v1/media/contact-sheet` | Extract keyframe grid | `{"source", "interval_sec": 2, "columns": 4, "rows": 3}` |
 | `POST /v1/media/transcript` | Word-level ASR transcript | `{"source", "language": "en"}` |
+| `POST /v1/media/dub-plan` | Dub plan for video translation: diarized sentences with time windows and syllable budgets | `{"source", "language": "zh", "target_lang": "en", "voice_rate": 4.2}` |
 | `POST /v1/media/tts` | Synthesize TTS voiceover -> `asset://...` | `{"text", "provider": "auto|fish_audio|openai_compat", "voice", "model", "speed", "format", "reference_audio"}` |
 | `POST /v1/renders/validate` | Dry-run validate + estimate | Raw Timeline JSON body; returns `valid`, `estimated_credits`, itemized `credits_breakdown`, `has_gpu_stage`, self-healing `errors` |
 | `POST /v1/renders` | Submit async render (`202`) | Raw Timeline JSON body + `Idempotency-Key` header; returns `remaining_credits` & optional `low_balance_warning` |

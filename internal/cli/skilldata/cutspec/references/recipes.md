@@ -17,6 +17,7 @@ Production-verified recipes you can adapt directly. Replace `asset://ast_...` wi
 11. [GPU AI Background Removal (No Green Screen)](#11-gpu-ai-background-removal)
 12. [GPU AI Face-Tracking Auto-Reframe (9:16)](#12-gpu-ai-auto-reframe)
 13. [Iterating: Revise Caption Style and Trim, Then Re-Render](#13-iterating-revise-and-re-render)
+14. [Video Translation Dub (Sentence-Aligned Voice Clone + Lip-Sync)](#14-video-translation-dub-sentence-aligned-voice-clone--lip-sync)
 
 ---
 
@@ -446,3 +447,52 @@ After a first render (say job `5f0c…` with TTS voiceover, `auto_asr` captions 
 - CLI: `cutspec revise 5f0c… patch.json --wait -o v2.mp4` (or `--set /captions/highlight_color=#FFD400 --set /timeline/1/end=8.5`).
 
 The TTS audio and the reframed `timeline[0]` are reused and not charged (`cache_savings` shows it). `timeline[1]` changed its trim, so it is reframed again, and the captions are re-transcribed because the timeline audio changed. Add `"refresh": true` (CLI `--refresh`) only when you want new takes of everything.
+
+---
+
+## 14. Video Translation Dub (Sentence-Aligned Voice Clone + Lip-Sync)
+
+Translate a talking-head video (e.g. Chinese → English) while keeping each speaker's voice, the original background music and matching mouth movement.
+
+**Step 1 — plan.** MCP `plan_dub({ "source": "asset://ast_talk", "language": "zh", "target_lang": "en" })` (CLI: `cutspec dub-plan talk.mp4 --language zh > plan.json`, 0 credits) returns speaker-labelled sentences:
+
+```json
+{ "segments": [
+  { "id": "s001", "speaker": 0, "start": 0.42, "end": 3.68, "slot_end": 4.40, "source_text": "大家好，今天聊聊我们踩过的坑。", "budget_syllables": 13 },
+  { "id": "s002", "speaker": 0, "start": 4.52, "end": 8.10, "slot_end": 8.95, "source_text": "这个功能我们做了三个月。", "budget_syllables": 15 }
+] }
+```
+
+**Step 2 — translate.** Add a `text` to every segment, aiming for about `budget_syllables` English syllables (natural, slightly shorter is better than longer). Keep `id`, `speaker`, `start`, `end`, `slot_end`, `source_text` unchanged.
+
+**Step 3 — render.** The dubbed video must be `timeline[0]` and appear only once; segment times are in source-video seconds.
+
+```json
+{
+  "output": { "format": "mp4", "resolution": "1080x1920", "fps": 30 },
+  "sources": { "talk": "asset://ast_talk" },
+  "timeline": [
+    { "source": "talk", "start": 0, "end": 62.5, "lip_sync": { "enabled": true, "model": "quality" } }
+  ],
+  "dub": {
+    "source": "talk",
+    "target_lang": "en",
+    "segments": [
+      { "id": "s001", "speaker": 0, "start": 0.42, "end": 3.68, "slot_end": 4.40, "source_text": "大家好，今天聊聊我们踩过的坑。", "text": "Hi all, today: the traps we hit.", "budget_syllables": 13 },
+      { "id": "s002", "speaker": 0, "start": 4.52, "end": 8.10, "slot_end": 8.95, "source_text": "这个功能我们做了三个月。", "text": "We spent three months building this feature.", "budget_syllables": 15 }
+    ]
+  },
+  "captions": { "enabled": true, "source": "auto_asr" }
+}
+```
+
+- Leave `lip_sync.audio_source` empty: the dub voice track drives it. Without `lip_sync` you get a voice-over dub with original mouths.
+- `voice` defaults to `{ "mode": "clone" }` (each speaker cloned from their original speech; `preset` + `voice` uses one stock voice). `keep_background` defaults to `true` (Demucs separation, 1 credit/sec). `fit: { "max_tempo": 1.15, "overflow": "spill" }` are the defaults; `"overflow": "fail"` fails the job instead of letting a line run late.
+
+**Step 4 — check and revise.** In `get_render_status`, the `DUBBING` stage `metrics.dub` lists each line's `fit` (`method`: `none` / `tempo` / `tts_speed` / `spill`, `tempo`, `flags`: `overflow` / `pushed` / `underfill` / `truncated`) plus `measured_voice_rate`. Shorten lines flagged `overflow` (or lengthen `underfill` ones) and revise only those:
+
+```json
+[ { "op": "replace", "path": "/dub/segments/1/text", "value": "Three months on this feature." } ]
+```
+
+Unchanged lines and the background separation are reused from the cache and not charged again. Pass `measured_voice_rate` as `voice_rate` to `plan_dub` next time for tighter budgets.

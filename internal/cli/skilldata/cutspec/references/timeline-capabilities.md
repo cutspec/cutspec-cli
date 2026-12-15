@@ -16,6 +16,7 @@ Complete field-by-field reference for CutSpec Timeline JSON (`schemas/timeline.s
 10. [`captions` — ASS & Route-B (CJK/Emoji) Dynamic Subtitles](#10-captions)
 11. [`timeline[].avatar` — Single-Image Digital Human (MiniMax-H3 Ref2VA)](#11-timelineavatar-modal-gpu--minimax-h3-ref2va)
 12. [TTS Voiceover & Fish Audio `s3-pro` Emotion / Scoped Tags](#12-tts-voiceover--fish-audio-s3-pro-emotion--scoped-tags)
+13. [`dub` — Video Translation (Modal GPU Stage `DUBBING`)](#13-dub--video-translation-modal-gpu-stage-dubbing)
 
 ---
 
@@ -213,7 +214,7 @@ Background music, sound effects, or inline TTS voiceover mixed under the main au
 - `loop`: boolean (default `false`)
 - `start_at`: number `>= 0` (timeline start time in seconds)
 - `fade_in`, `fade_out`: seconds (`>= 0`)
-- `ducking`: boolean (default `false`) — automatically lowers BGM volume when main track speech is active
+- `ducking`: boolean (default `false`) — automatically lowers this track when speech is active on the main track or on any `role: "voiceover"` overlay (TTS narration, dub track)
 - `tts`: optional inline TTS voiceover object (when provided, `source` may be omitted): `{ "text": "...", "provider": "auto|fish_audio|openai_compat", "voice": "...", "model": "...", "speed": 1.0, "instructions": "...", "reference_source": "<source alias>", "reference_text": "..." }`. With `fish_audio` (`s3-pro` default), `text` supports open-domain `[bracket]` cues (`[excited]`, `[chuckle]`, `[sigh]`, `[whispering]`, `[emphasis]`) and scoped `<tag>...</tag>` wrappers (`<whisper>...</whisper>`, `<emphasis>...</emphasis>`).
 
 ---
@@ -281,3 +282,18 @@ Available via `POST /v1/media/tts`, CLI `cutspec tts`, MCP `generate_tts`, or in
 | **Scoped Wrappers (`<tag>...</tag>`)** | `s3-pro` / `drama-3` only — restricts effect strictly to wrapped words | `<whisper>Go on without me.</whisper>`, `<emphasis>只激活 3.8B 参数</emphasis>就能扛住 100 万上下文` |
 
 - **Placement tip**: Inline `[...]` cues shift delivery from that exact point onward (supporting mid-sentence pivots like `"The food scene is unreal. [sigh] But the rent..."`). Use `<whisper>...</whisper>` or `<emphasis>...</emphasis>` when you want the effect to stop cleanly right after the target phrase.
+
+---
+
+## 13. `dub` — Video Translation (Modal GPU Stage `DUBBING`)
+
+Replaces the speech of one clip with translated lines, each voiced and fitted to the original speaking time. Get segments from `plan_dub` / `POST /v1/media/dub-plan` / `cutspec dub-plan`, then fill in `text`.
+- `source` (required): sources alias of the dubbed video. Exactly one timeline clip may use it and it must be `timeline[0]`; that clip cannot use `speed`, `reverse`, `freeze_end`, `avatar`, or a `lip_sync.audio_source` (leave it empty, the dub drives lip-sync).
+- `target_lang`: e.g. `en`.
+- `segments[]` (required, 1–2000, sorted by `start`): `id` (unique), `speaker` (0–15), `start`, `end` (source-video seconds), `slot_end` (latest end; default = up to 1s into the following pause, 0.12s before the next line), `text` (required, ≤1000 chars), `source_text`, `budget_syllables` (informational).
+- `voice`: `mode` `clone` (default, per-speaker clone from the original speech; needs `fish_audio`/`auto`) or `preset` (+ `voice`, any provider); `provider`, `model`.
+- `fit`: `max_tempo` 1.0–1.3 (default 1.15, pitch-preserving speed-up), `overflow` `spill` (default: run into the next pause and push later lines) or `fail`.
+- `keep_background` (default `true`): separate and keep the original music/ambience under the dub.
+- **Fitting tiers per line**: fits as is → `atempo` ≤ `max_tempo` → re-voiced at TTS speed ≤ 1.3 → spill (flag `overflow`). Lines are loudness-matched to the original speech.
+- **Billing**: each line at the TTS rate (15 credits / 1,000 UTF-8 bytes, min 1 per line) + 1 credit/sec separation (`credits_breakdown.dub`); lip-sync and render as usual. Cached lines and separation are free on revise.
+- **Result**: the clip is muted and two `audio_overlay` tracks are added (`_dub_bgm` role `bgm`, `_dub_voice` role `voiceover`), so `captions.auto_asr` transcribes the dubbed speech.

@@ -51,6 +51,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = cmdContactSheet(ctx, rest, stdout, stderr)
 	case "transcript":
 		err = cmdTranscript(ctx, rest, stdout, stderr)
+	case "dub-plan":
+		err = cmdDubPlan(ctx, rest, stdout, stderr)
 	case "tts":
 		err = cmdTTS(ctx, rest, stdin, stdout, stderr)
 	case "schema":
@@ -101,6 +103,7 @@ Commands:
   silences        Detect silent intervals in media (0 credits)
   contact-sheet   Extract tiled JPEG contact sheet (0 credits)
   transcript      Transcribe speech with word-level timestamps (0 credits)
+  dub-plan        Plan a video translation dub: timed sentences + syllable budgets (0 credits)
   tts             Synthesize speech audio (Fish Audio / OpenAI-compatible) -> asset://...
   schema          Print canonical Timeline JSON Schema
   validate        Validate Timeline JSON (offline by default, or --remote for credit estimate)
@@ -581,6 +584,55 @@ func cmdTranscript(ctx context.Context, args []string, stdout, stderr io.Writer)
 		payload["language"] = strings.TrimSpace(*lang)
 	}
 	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/media/transcript", payload, nil, true)
+	if err != nil {
+		return err
+	}
+	if uploaded {
+		raw = injectJSONField(raw, "asset_uri", src)
+	}
+	return writePrettyJSON(stdout, raw)
+}
+
+// --- dub-plan ---
+
+func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("dub-plan", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	lang := fs.String("language", "", "Optional spoken-language hint (e.g. zh)")
+	target := fs.String("target-lang", "", "Target language code (default en)")
+	rate := fs.Float64("voice-rate", 0, "Target voice speed in syllables/second for budgets (2-8, default 4.2)")
+	apiURL := fs.String("api-url", "", "Override API base URL")
+	apiKey := fs.String("api-key", "", "Override API key")
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 {
+		return errors.New("usage: cutspec dub-plan [--language zh] [--target-lang en] [--voice-rate 4.2] <source>")
+	}
+	if *rate != 0 && (*rate < 2 || *rate > 8) {
+		return errors.New("--voice-rate must be between 2 and 8 syllables per second")
+	}
+	client, err := newClientFromFlags(*apiURL, *apiKey)
+	if err != nil {
+		return err
+	}
+	// Output is always JSON (the plan is meant to be edited); upload progress goes to stderr.
+	src, uploaded, err := resolveSource(ctx, client, pos[0], stderr, false)
+	if err != nil {
+		return err
+	}
+	payload := map[string]any{"source": src}
+	if v := strings.TrimSpace(*lang); v != "" {
+		payload["language"] = v
+	}
+	if v := strings.TrimSpace(*target); v != "" {
+		payload["target_lang"] = v
+	}
+	if *rate != 0 {
+		payload["voice_rate"] = *rate
+	}
+	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/media/dub-plan", payload, nil, true)
 	if err != nil {
 		return err
 	}

@@ -655,7 +655,9 @@ func ValidateTimeline(
 				}
 			}
 			if clip.LipSync != nil && clip.LipSync.Enabled {
-				if strings.TrimSpace(clip.LipSync.AudioSource) == "" {
+				if strings.TrimSpace(clip.LipSync.AudioSource) == "" && i == DubClipIndex(spec) {
+					// The dubbed clip's lip-sync is driven by the dub voice track.
+				} else if strings.TrimSpace(clip.LipSync.AudioSource) == "" {
 					errs = append(errs, ValidationError{
 						Field:   fmt.Sprintf("timeline[%d].lip_sync.audio_source", i),
 						Code:    "MISSING_AUDIO_SOURCE",
@@ -1256,6 +1258,9 @@ func ValidateTimeline(
 		}
 	}
 
+	// 6. Validate dub (video translation dubbing).
+	errs = append(errs, validateDub(spec)...)
+
 	return errs
 }
 
@@ -1302,6 +1307,11 @@ func HasGPUStage(spec *TimelineSpec) bool {
 		return false
 	}
 	if !spec.Output.IsDraft() && spec.Output.FrameInterpolation != nil && spec.Output.FrameInterpolation.Enabled {
+		return true
+	}
+	// Dubbing runs as a GPU-queue stage: Demucs separation runs on the GPU, and
+	// the stage waits on TTS for every line.
+	if HasDub(spec) {
 		return true
 	}
 	for _, clip := range spec.Timeline {

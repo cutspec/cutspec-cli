@@ -21,9 +21,10 @@ Follow this sequence for every editing request:
    - Call `detect_silences` (CLI: `cutspec silences <src> --json`) when removing dead air / jump-cutting talking heads.
    - Call `extract_contact_sheet` (CLI: `cutspec contact-sheet <src> -o sheet.jpg --json`) when you need to visually inspect scenes, pick thumbnails, or place `blur_regions` / `overlays`.
    - Call `get_transcript` (CLI: `cutspec transcript <src> --json`) when cutting by spoken words or generating word-level captions.
+   - For video translation / dubbing, call `plan_dub` (CLI: `cutspec dub-plan <src> --language zh`), translate each segment's `source_text` into `text` close to its `budget_syllables`, and render with `timeline.dub` (dubbed video as `timeline[0]`, plus `lip_sync: {"enabled": true}` without `audio_source` for matching mouths). Read the `DUBBING` stage `metrics.dub` and shorten lines flagged `overflow` via `revise_render` (see recipes.md §14).
 3. **Compose Declarative Timeline JSON**
    - Call `get_timeline_schema` (CLI: `cutspec schema --enums` for a compact enum map, `cutspec schema --section <name>` for a single section, or `cutspec schema` for the full schema; REST: `GET /v1/schema`) whenever you need to verify exact field names.
-   - Prefer pure-CPU primitives (fast, low credits). Enable Modal GPU stages (`frame_interpolation`, `lip_sync`, `auto_reframe*`, `background_removal`, `avatar`) only when explicitly needed.
+   - Prefer pure-CPU primitives (fast, low credits). Enable Modal GPU stages (`frame_interpolation`, `lip_sync`, `auto_reframe*`, `background_removal`, `avatar`, `dub`) only when explicitly needed.
 4. **Validate & Submit (Charge-Safe)**
    - Pre-flight with `cutspec validate timeline.json --remote` (CLI: runs fast offline validation with enum hints first and only calls `POST /v1/renders/validate` for `estimated_credits` once offline checks pass) or MCP `validate_timeline` (both Remote HTTP and Local stdio MCP).
    - Always pass an `Idempotency-Key` (CLI `cutspec render` auto-generates one; pass `idempotency_key` in MCP `render_video`) so retries never double-charge.

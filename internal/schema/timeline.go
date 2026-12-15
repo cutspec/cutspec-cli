@@ -28,12 +28,68 @@ type TimelineSpec struct {
 	Widgets      []WidgetSpec      `json:"widgets,omitempty"`
 	AudioOverlay []AudioOverlay    `json:"audio_overlay,omitempty"`
 	Captions     *CaptionsSpec     `json:"captions,omitempty"`
+	Dub          *DubSpec          `json:"dub,omitempty"`
+}
+
+// DubSpec replaces the speech of one timeline clip with translated, voice-cloned
+// lines aligned sentence by sentence to the original speaking times
+// (docs/DUBBING_ALIGNMENT.md). Segments normally come from POST /v1/media/dub-plan
+// (MCP plan_dub) with "text" filled in by the caller.
+type DubSpec struct {
+	// Source is the sources alias of the speech video; exactly one timeline clip uses it.
+	Source     string       `json:"source"`
+	TargetLang string       `json:"target_lang,omitempty"`
+	Segments   []DubSegment `json:"segments"`
+	Voice      *DubVoice    `json:"voice,omitempty"`
+	Fit        *DubFit      `json:"fit,omitempty"`
+	// KeepBackground separates the original music/ambience from the voice
+	// (Demucs on GPU) and mixes it back under the dub. Default true.
+	KeepBackground *bool `json:"keep_background,omitempty"`
+}
+
+// KeepsBackground reports whether the original background track is kept (default true).
+func (d *DubSpec) KeepsBackground() bool {
+	return d != nil && (d.KeepBackground == nil || *d.KeepBackground)
+}
+
+// DubSegment is one translated line, timed in source-media seconds.
+type DubSegment struct {
+	ID      string  `json:"id"`
+	Speaker int     `json:"speaker,omitempty"`
+	Start   float64 `json:"start"`
+	End     float64 `json:"end"`
+	// SlotEnd is the latest time the dubbed line may end (from the plan); 0
+	// means "computed from the following segment".
+	SlotEnd    float64 `json:"slot_end,omitempty"`
+	Text       string  `json:"text"`
+	SourceText string  `json:"source_text,omitempty"`
+	// BudgetSyllables is informational (from the plan); it is not enforced.
+	BudgetSyllables int `json:"budget_syllables,omitempty"`
+}
+
+// DubVoice selects how the dub is voiced.
+type DubVoice struct {
+	// Mode is "clone" (default: each speaker's own voice, cloned from the
+	// original speech) or "preset" (one fixed voice for every speaker).
+	Mode     string `json:"mode,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Voice    string `json:"voice,omitempty"`
+	Model    string `json:"model,omitempty"`
+}
+
+// DubFit tunes how lines are fitted into their time windows.
+type DubFit struct {
+	// MaxTempo is the largest pitch-preserving speed-up applied (1.0-1.3, default 1.15).
+	MaxTempo *float64 `json:"max_tempo,omitempty"`
+	// Overflow is what happens when a line is still too long: "spill" (default,
+	// run into the following pause and push later lines) or "fail".
+	Overflow string `json:"overflow,omitempty"`
 }
 
 type OutputSpec struct {
-	Format             string                  `json:"format"`
-	Resolution         string                  `json:"resolution"`
-	FPS                int                     `json:"fps"`
+	Format     string `json:"format"`
+	Resolution string `json:"resolution"`
+	FPS        int    `json:"fps"`
 	// Quality controls the render fidelity vs speed/cost trade-off:
 	// "final" (default) renders at full output.resolution; "draft" downscales
 	// proportionally to max 540p with ultrafast encoding and 50% off base_cpu
@@ -291,20 +347,20 @@ type AudioTTSSpec struct {
 }
 
 type AudioOverlay struct {
-	Source      string        `json:"source,omitempty"`
-	TTS         *AudioTTSSpec `json:"tts,omitempty"`
+	Source string        `json:"source,omitempty"`
+	TTS    *AudioTTSSpec `json:"tts,omitempty"`
 	// Role disambiguates speech tracks from background music for auto-captions:
 	// "voiceover" always mixes this track into ASR transcription (including
 	// pre-generated /v1/media/tts asset:// files); "bgm" always excludes it;
 	// empty (default) auto-includes inline tts tracks and excludes file tracks.
-	Role        string        `json:"role,omitempty"`
-	Volume      *float64      `json:"volume,omitempty"`
-	FitDuration string        `json:"fit_duration,omitempty"`
-	Loop        bool          `json:"loop,omitempty"`
-	StartAt     float64       `json:"start_at,omitempty"`
-	FadeIn      float64       `json:"fade_in,omitempty"`
-	FadeOut     float64       `json:"fade_out,omitempty"`
-	Ducking     bool          `json:"ducking,omitempty"`
+	Role        string   `json:"role,omitempty"`
+	Volume      *float64 `json:"volume,omitempty"`
+	FitDuration string   `json:"fit_duration,omitempty"`
+	Loop        bool     `json:"loop,omitempty"`
+	StartAt     float64  `json:"start_at,omitempty"`
+	FadeIn      float64  `json:"fade_in,omitempty"`
+	FadeOut     float64  `json:"fade_out,omitempty"`
+	Ducking     bool     `json:"ducking,omitempty"`
 }
 
 type CaptionsSpec struct {
