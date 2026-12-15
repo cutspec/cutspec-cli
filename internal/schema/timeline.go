@@ -263,6 +263,7 @@ type ClipSpec struct {
 	AudioTailOut      float64                `json:"audio_tail_out,omitempty"`
 	AudioEffects      []string               `json:"audio_effects,omitempty"`
 	BlurRegions       []BlurRegionSpec       `json:"blur_regions,omitempty"`
+	SubtitleRemoval   *SubtitleRemovalSpec   `json:"subtitle_removal,omitempty"`
 	BackgroundRemoval *BackgroundRemovalSpec `json:"background_removal,omitempty"`
 	Avatar            *AvatarSpec            `json:"avatar,omitempty"`
 	LipSync           *LipSyncSpec           `json:"lip_sync,omitempty"`
@@ -325,6 +326,27 @@ type WidgetSpec struct {
 type BackgroundRemovalSpec struct {
 	Enabled    bool   `json:"enabled"`
 	Background string `json:"background,omitempty"`
+}
+
+// SubtitleRegionSpec defines a normalized 0..1 box (and optional clip-relative
+// time range) for burned-in subtitle / hard-text erasure.
+type SubtitleRegionSpec struct {
+	X      float64  `json:"x"`
+	Y      float64  `json:"y"`
+	Width  float64  `json:"width"`
+	Height float64  `json:"height"`
+	Start  *float64 `json:"start,omitempty"`
+	End    *float64 `json:"end,omitempty"`
+}
+
+// SubtitleRemovalSpec configures AI hard-subtitle erasure (RapidOCR + LaMa ROI
+// inpainting on Modal GPU) before reframing, lip-sync, and new captions.
+type SubtitleRemovalSpec struct {
+	Enabled  bool                 `json:"enabled"`
+	Detect   string               `json:"detect,omitempty"`    // "auto" (default) | "regions"
+	Band     string               `json:"band,omitempty"`      // "lower" (default) | "upper" | "full"
+	Regions  []SubtitleRegionSpec `json:"regions,omitempty"`   // optional normalized 0..1 boxes (max 16)
+	DilatePx *int                 `json:"dilate_px,omitempty"` // 0..40 (default 14)
 }
 
 // AvatarSpec configures single-image audio+video talking-head digital human generation

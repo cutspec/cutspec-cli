@@ -301,3 +301,14 @@ Replaces the speech of one clip with translated lines, each voiced and fitted to
 - **Lip-sync on a dub**: the dubbed clip is lip-synced in chunks cut at speech pauses; each chunk is cached on its own, so a revise that changes one line re-renders (and bills) only the chunks around it (with `stretch_video`, a change that moves the stretched video re-renders every chunk) (`LIPSYNC` metrics `dub_chunks`: `cached_chunks`, `rendered_chunks`, `silent_chunks`).
 - **Billing**: each line at the TTS rate (15 credits / 1,000 UTF-8 bytes, min 1 per line) + 1 credit/sec separation (`credits_breakdown.dub`); lip-sync and render as usual. Cached lines and separation are free on revise.
 - **Result**: the clip is muted and two `audio_overlay` tracks are added (`_dub_bgm` role `bgm`, `_dub_voice` role `voiceover`). With `captions.auto_asr`, when the dubbed clip is the only clip and no other voiceover/TTS track is mixed in, captions are built directly from the dub lines and their final timings (no ASR; `metrics.captions_source: "dub"`); otherwise ASR transcribes the dubbed speech.
+
+---
+
+## 14. `timeline[].subtitle_removal` — Hard-Subtitle Erasure (Modal GPU Stage `REMOVING_SUBTITLES`)
+
+Erases burned-in subtitles (e.g. Chinese hard captions before English dubbing + new English `captions`) using Apache-2.0 RapidOCR + Big-LaMa ROI inpainting (3 credits/sec, cached per source+range+settings). Runs before `auto_reframe`, `background_removal`, `lip_sync`, and `captions`:
+- `enabled` (required): `true`
+- `detect`: `"auto"` (default: 4 Hz RapidOCR text detection inside `band` or inside `regions[]` if provided) | `"regions"` (erases explicit `regions[]` boxes directly without OCR — ideal for stylized graphic titles or fixed banners)
+- `band`: `"lower"` (default: `y=0.50..0.97`), `"upper"` (`y=0.03..0.46`), or `"full"` (`y=0.03..0.97`, auto-filters static top-corner channel logos)
+- `regions[]` (optional, max 16): normalized `0..1` boxes `{ "x", "y", "width", "height", "start", "end" }` (optional clip-relative `start`/`end` seconds)
+- `dilate_px`: integer `0..40` (default `14` at 720p scale) to consume thick subtitle outlines and shadows

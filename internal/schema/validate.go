@@ -680,6 +680,75 @@ func ValidateTimeline(
 					})
 				}
 			}
+			if clip.SubtitleRemoval != nil && clip.SubtitleRemoval.Enabled {
+				sr := clip.SubtitleRemoval
+				detect := strings.ToLower(strings.TrimSpace(sr.Detect))
+				if detect != "" && detect != "auto" && detect != "regions" {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].subtitle_removal.detect", i),
+						Code:    "INVALID_SUBTITLE_REMOVAL_DETECT",
+						Message: fmt.Sprintf("Clip #%d subtitle_removal.detect %q must be auto or regions", clipNum, sr.Detect),
+					})
+				}
+				band := strings.ToLower(strings.TrimSpace(sr.Band))
+				if band != "" && band != "lower" && band != "upper" && band != "full" {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].subtitle_removal.band", i),
+						Code:    "INVALID_SUBTITLE_REMOVAL_BAND",
+						Message: fmt.Sprintf("Clip #%d subtitle_removal.band %q must be lower, upper, or full", clipNum, sr.Band),
+					})
+				}
+				if sr.DilatePx != nil && (*sr.DilatePx < 0 || *sr.DilatePx > 40) {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].subtitle_removal.dilate_px", i),
+						Code:    "INVALID_SUBTITLE_REMOVAL_DILATE",
+						Message: fmt.Sprintf("Clip #%d subtitle_removal.dilate_px %d must be between 0 and 40", clipNum, *sr.DilatePx),
+					})
+				}
+				if detect == "regions" && len(sr.Regions) == 0 {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].subtitle_removal.regions", i),
+						Code:    "MISSING_SUBTITLE_REMOVAL_REGIONS",
+						Message: fmt.Sprintf("Clip #%d subtitle_removal.regions is required when detect is \"regions\"", clipNum),
+					})
+				}
+				if len(sr.Regions) > 16 {
+					errs = append(errs, ValidationError{
+						Field:   fmt.Sprintf("timeline[%d].subtitle_removal.regions", i),
+						Code:    "TOO_MANY_SUBTITLE_REMOVAL_REGIONS",
+						Message: fmt.Sprintf("Clip #%d supports at most 16 subtitle_removal.regions", clipNum),
+					})
+				}
+				for ri, reg := range sr.Regions {
+					if reg.X < 0 || reg.X >= 1 || reg.Y < 0 || reg.Y >= 1 || reg.Width <= 0 || reg.Height <= 0 || reg.X+reg.Width > 1.001 || reg.Y+reg.Height > 1.001 {
+						errs = append(errs, ValidationError{
+							Field:   fmt.Sprintf("timeline[%d].subtitle_removal.regions[%d]", i, ri),
+							Code:    "INVALID_SUBTITLE_REMOVAL_REGION",
+							Message: fmt.Sprintf("Clip #%d subtitle_removal.regions[%d] must have normalized coordinates within [0,1]", clipNum, ri),
+						})
+					}
+					if reg.Start != nil && *reg.Start < 0 {
+						errs = append(errs, ValidationError{
+							Field:   fmt.Sprintf("timeline[%d].subtitle_removal.regions[%d].start", i, ri),
+							Code:    "INVALID_SUBTITLE_REMOVAL_TIME",
+							Message: fmt.Sprintf("Clip #%d subtitle_removal.regions[%d].start must be >= 0", clipNum, ri),
+						})
+					}
+					if reg.End != nil {
+						st := 0.0
+						if reg.Start != nil {
+							st = *reg.Start
+						}
+						if *reg.End <= st {
+							errs = append(errs, ValidationError{
+								Field:   fmt.Sprintf("timeline[%d].subtitle_removal.regions[%d].end", i, ri),
+								Code:    "INVALID_SUBTITLE_REMOVAL_TIME",
+								Message: fmt.Sprintf("Clip #%d subtitle_removal.regions[%d].end must be greater than start", clipNum, ri),
+							})
+						}
+					}
+				}
+			}
 			if clip.TransitionOut != nil {
 				if !IsValidTransitionType(clip.TransitionOut.Type) {
 					errs = append(errs, ValidationError{
@@ -1319,6 +1388,9 @@ func HasGPUStage(spec *TimelineSpec) bool {
 			return true
 		}
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(clip.Crop)), "auto_reframe") {
+			return true
+		}
+		if clip.SubtitleRemoval != nil && clip.SubtitleRemoval.Enabled {
 			return true
 		}
 		if clip.BackgroundRemoval != nil && clip.BackgroundRemoval.Enabled {

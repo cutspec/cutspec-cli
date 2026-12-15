@@ -470,6 +470,90 @@
             },
             "maxItems": 8
           },
+          "subtitle_removal": {
+            "type": "object",
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false,
+            "description": "Modal GPU hard-subtitle erasure (RapidOCR + LaMa ROI inpainting, Apache-2.0). Removes burned-in subtitles before reframing, lip-sync, and new captions (3 credits/sec).",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "detect": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "regions"
+                ],
+                "default": "auto",
+                "description": "auto runs RapidOCR inside band (or inside regions[] if provided); regions erases explicit regions[] directly without OCR."
+              },
+              "band": {
+                "type": "string",
+                "enum": [
+                  "lower",
+                  "upper",
+                  "full"
+                ],
+                "default": "lower",
+                "description": "Search band for detect=auto when regions[] is omitted: lower (bottom half, default), upper (top titles), or full (entire frame, filtering static corner watermarks)."
+              },
+              "regions": {
+                "type": "array",
+                "maxItems": 16,
+                "description": "Optional normalized 0..1 boxes (and optional clip-relative start/end seconds). Required when detect=regions; narrows OCR search when detect=auto.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "type": "number",
+                      "minimum": 0,
+                      "exclusiveMaximum": 1
+                    },
+                    "y": {
+                      "type": "number",
+                      "minimum": 0,
+                      "exclusiveMaximum": 1
+                    },
+                    "width": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 1
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 1
+                    },
+                    "start": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "end": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                }
+              },
+              "dilate_px": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 40,
+                "default": 14,
+                "description": "Mask dilation in pixels (at 720p scale) to consume thick subtitle outlines and shadows."
+              }
+            }
+          },
           "background_removal": {
             "type": "object",
             "required": [
