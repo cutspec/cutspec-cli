@@ -57,6 +57,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = cmdTTS(ctx, rest, stdin, stdout, stderr)
 	case "schema":
 		err = cmdSchema(ctx, rest, stdout, stderr)
+	case "fonts":
+		err = cmdFonts(rest, stdout, stderr)
 	case "validate":
 		err = cmdValidate(ctx, rest, stdin, stdout, stderr)
 	case "render":
@@ -106,6 +108,7 @@ Commands:
   dub-plan        Plan a video translation dub: timed sentences + syllable budgets (0 credits)
   tts             Synthesize speech audio (Fish Audio / OpenAI-compatible) -> asset://...
   schema          Print canonical Timeline JSON Schema
+  fonts           List bundled caption fonts for captions.font (--json for machine output)
   validate        Validate Timeline JSON (offline by default, or --remote for credit estimate)
   render          Submit declarative Timeline JSON (--wait, -o out.mp4, --thumb cover.jpg, --refresh)
   status          Check or poll render job status (supports --wait, -o, --thumb)

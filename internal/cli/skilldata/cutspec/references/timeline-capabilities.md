@@ -221,20 +221,55 @@ Background music, sound effects, or inline TTS voiceover mixed under the main au
 
 ## 10. `captions`
 
-Dynamic word-highlighted subtitles:
+Burned-in subtitles. Chinese and Latin text are spaced and wrapped correctly: no spaces between Chinese characters, ASR fragments rejoined ("T"+"erm"+"inal" → Terminal), at most 2 balanced lines. Captions hold through short pauses and fade only at real gaps.
+
 - `enabled`: boolean
-- `source`: `auto_asr` (transcribe main audio automatically) or `words` (explicit word timings)
-- `engine`:
-  - `auto` (default): picks Route A (`ass`) for ASS presets, Route B (`skia`) for pill/emoji presets
-  - `ass`: libass vector rendering — presets: `hormozi_pop` (default), `minimal_karaoke`, `clean_bold`
-  - `skia`: frame-cached RGBA strip renderer (Pillow + Noto CJK + Noto Color Emoji) — presets: `pill_box_emoji` (default), `gradient_pop`, `brand_pill`
-- `preset`: preset name from above
+- `source`: `auto_asr` (transcribe main audio automatically) or `words` (explicit word timings; use this to fix ASR mistakes)
+- `preset`: caption style. Every engine draws every preset.
+  - `clean` (default): sentence captions, white bold text with a soft outline and shadow. Best for explainers, interviews, Chinese content.
+  - `boxed`: white text on a translucent dark box. Best for busy or bright footage.
+  - `karaoke`: words turn `highlight_color` as they are spoken.
+  - `hormozi_pop`: short-video bursts of about 3 words. The spoken word pops and turns `highlight_color`; Latin is uppercased.
+  - `pill_box_emoji` / `gradient_pop` / `brand_pill`: rounded pill backdrops with color emoji and a highlight pill on the spoken word (RGBA overlay engine; on `engine: "ass"` they render as `boxed`).
+  - Legacy aliases: `clean_bold` = `clean`, `minimal_karaoke` = `karaoke`.
+- `font`: bundled caption font (default `noto_sans_sc`). All are open source (SIL OFL 1.1) and free for commercial videos. List them with `cutspec fonts`, MCP `list_caption_fonts` or `GET /v1/fonts`.
+
+  | `font` | Font | Script | Good for |
+  | :-- | :-- | :-- | :-- |
+  | `noto_sans_sc` (default) | 思源黑体 Noto Sans SC | Chinese + Latin | general captions, narration |
+  | `noto_serif_sc` | 思源宋体 Noto Serif SC | Chinese + Latin | documentary, interviews, literary |
+  | `lxgw_wenkai` | 霞鹜文楷 LXGW WenKai | Chinese + Latin | warm lifestyle, reading, vlogs |
+  | `smiley_sans` | 得意黑 Smiley Sans | Chinese + Latin | trendy tech / youth titles |
+  | `zcool_kuaile` | 站酷快乐体 ZCOOL KuaiLe | Chinese + Latin | playful, variety-show |
+  | `zcool_qingke_huangyou` | 站酷庆科黄油体 | Chinese + Latin | bold headline lettering |
+  | `ma_shan_zheng` | 马善政毛笔楷书 Ma Shan Zheng | Chinese + Latin | brush calligraphy, 国风 |
+  | `inter` | Inter | Latin only | neutral, highly legible |
+  | `montserrat` | Montserrat | Latin only | geometric social captions |
+  | `poppins` | Poppins | Latin only | friendly rounded geometric |
+  | `bebas_neue` | Bebas Neue | Latin only | all-caps headlines |
+  | `anton` | Anton | Latin only | heavy condensed impact |
+
+  Latin-only fonts draw any Chinese characters with `noto_sans_sc`.
+- `font_url`: optional custom font, a public `https://` `.ttf`/`.otf`/`.ttc` (max 15 MB). Licensing is the caller's responsibility. It takes precedence over `font`. If it has no Chinese glyphs, Chinese characters and full-width punctuation fall back to `font` (`noto_sans_sc` if `font` is Latin-only); other missing glyphs are not substituted. A `.ttc` uses its Simplified Chinese face when it has one. For example, `{"font_url": "https://…/Brand.ttf", "font": "lxgw_wenkai"}` renders Latin in Brand and Chinese in LXGW WenKai.
+- `font_scale`: `0.5`–`2.0` (default `1.0` = 5.2% of the frame's shorter side, e.g. 56 px at 1080p; `hormozi_pop` is 15% larger)
+- `engine`: `auto` (default; libass for `clean`/`boxed`/`karaoke`/`hormozi_pop`, RGBA overlay for the pill presets), `ass` (libass), `skia` (Pillow RGBA overlay; color emoji)
 - `position`: `top_center`, `middle_center`, `bottom_center`
-- `safe_zone`: `none`, `tiktok_9_16`, `reels_9_16`, `shorts_9_16` (keeps captions clear of platform UI chrome)
-- `max_words_per_line`: integer `1`–`20`
-- `highlight_color`: `#RRGGBB` or `#RRGGBBAA`
-- `font_url`: optional public `https://` `.ttf`/`.otf` URL
-- `words`: required when `source: "words"` — array of `{ "word": "...", "start": 0.1, "end": 0.5 }` (max 20,000)
+- `safe_zone`: `none`, `tiktok_9_16`, `reels_9_16`, `shorts_9_16` (keeps captions clear of platform UI chrome). Default: `tiktok_9_16` for portrait output, `none` for landscape/square, where captions sit 7.5% above the bottom edge.
+- `max_words_per_line`: integer `1`–`20`. This is the words per caption. Default: 3 for `hormozi_pop` and pill presets, 7 otherwise; Chinese groups to about 10 characters.
+- `highlight_color`: `#RRGGBB` or `#RRGGBBAA` (`karaoke`, `hormozi_pop`, pill presets)
+- `words`: required when `source: "words"` — array of `{ "word": "...", "start": 0.1, "end": 0.5 }` (max 20,000). Chinese can be given as phrases or single characters.
+
+Example:
+
+```json
+"captions": {
+  "enabled": true,
+  "source": "auto_asr",
+  "preset": "clean",
+  "font": "lxgw_wenkai",
+  "font_scale": 1.1
+}
+```
 
 ---
 

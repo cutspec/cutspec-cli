@@ -46,6 +46,10 @@ type DubSpec struct {
 	// KeepBackground separates the original music/ambience from the voice
 	// (Demucs on GPU) and mixes it back under the dub. Default true.
 	KeepBackground *bool `json:"keep_background,omitempty"`
+	// TranslationToken is the dub plan's translation_token. Where lip-sync is
+	// only offered for platform translations it must match the segments.
+	// It is not part of any render cache key.
+	TranslationToken string `json:"translation_token,omitempty"`
 }
 
 // KeepsBackground reports whether the original background track is kept (default true).
@@ -436,11 +440,33 @@ type CaptionsSpec struct {
 	Preset          string        `json:"preset,omitempty"`
 	Engine          string        `json:"engine,omitempty"`
 	FontURL         *string       `json:"font_url,omitempty"`
+	Font            string        `json:"font,omitempty"`
+	FontScale       float64       `json:"font_scale,omitempty"`
 	MaxWordsPerLine int           `json:"max_words_per_line,omitempty"`
 	HighlightColor  string        `json:"highlight_color,omitempty"`
 	Position        string        `json:"position,omitempty"`
 	SafeZone        string        `json:"safe_zone,omitempty"`
 	Words           []CaptionWord `json:"words,omitempty"`
+}
+
+// UsesOverlayEngine reports whether these captions render on the RGBA overlay
+// engine (Route B, Pillow) rather than libass, assuming libass is available.
+// The renderer and billing both use it, so the engine that runs is the engine
+// that is charged.
+func (c *CaptionsSpec) UsesOverlayEngine() bool {
+	if c == nil || !c.Enabled {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Engine)) {
+	case "skia":
+		return true
+	case "", "auto":
+		switch strings.ToLower(strings.TrimSpace(c.Preset)) {
+		case "pill_box_emoji", "gradient_pop", "brand_pill":
+			return true
+		}
+	}
+	return false
 }
 
 type CaptionWord struct {

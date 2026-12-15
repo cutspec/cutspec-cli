@@ -18,6 +18,7 @@
 - **HTTP REST API**: `https://api.cutspec.dev`
 - **Remote Streamable HTTP MCP**: `https://api.cutspec.dev/mcp`
 - **Public Schema**: `GET https://api.cutspec.dev/v1/schema` (no auth required)
+- **Caption Fonts**: `GET https://api.cutspec.dev/v1/fonts` (no auth required) — bundled fonts accepted by `captions.font`
 - **API Key Auth** (either header works):
   - `Authorization: Bearer cs_live_...`
   - `X-API-Key: cs_live_...`
@@ -52,6 +53,7 @@ cutspec tts "Hello from CutSpec" [--provider auto|fish_audio|openai_compat] [--v
 
 # Schema & Validation (validate --remote always runs fast offline check with enum hints first)
 cutspec schema [--enums | --section <name>]
+cutspec fonts [--json]                     # bundled caption fonts for captions.font (OFL, free for commercial use)
 cutspec validate timeline.json --json
 cutspec validate timeline.json --remote
 
@@ -74,7 +76,7 @@ cutspec assets delete <asset_id>
 
 ## 3. MCP Tools
 
-### Remote HTTP MCP (`https://api.cutspec.dev/mcp`, OAuth 2.1 + API Key) — 18 Tools
+### Remote HTTP MCP (`https://api.cutspec.dev/mcp`, OAuth 2.1 + API Key) — 19 Tools
 1. `init_direct_upload` — Initialize a zero-human Direct-to-R2 upload (`filename`, `size_bytes`, `sha256`, `content_type`) for shell-capable agents; returns `instant_hit: true` or a presigned R2 `PUT` URL + ready-to-run `curl_command`.
 2. `complete_direct_upload` — Finalize `init_direct_upload` (`asset_id`, optional `parts`) to verify R2 object and activate `asset://ast_...`.
 3. `create_upload_link` — Mint a 15-minute browser upload URL (`/u/:token`) for web-only users without local shell access.
@@ -86,16 +88,17 @@ cutspec assets delete <asset_id>
 9. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds), `budget_syllables` and mid-sentence `pauses` (`source`, optional `language`, `target_lang`, `voice_rate`, `translate`, `glossary`). Translate each `source_text` into `text` near its budget (or pass `translate: true` for platform translations already fitted to the budgets), then `render_video` with `timeline.dub`. 0 credits.
 10. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (15 credits / 1,000 UTF-8 bytes).
 11. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
-12. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`).
-13. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
-14. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url` (`job_id`).
-15. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately, refunding reserved credits atomically (`job_id`).
-16. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
-17. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
-18. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
+12. `list_caption_fonts` — The 12 bundled caption fonts for `captions.font` (id, Chinese/English name, scripts, style, best use; all SIL OFL 1.1) and how Chinese falls back to them when a `captions.font_url` font has no Chinese glyphs. 0 credits.
+13. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`).
+14. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
+15. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url` (`job_id`).
+16. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately, refunding reserved credits atomically (`job_id`).
+17. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
+18. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
+19. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
 
-### Local stdio MCP (`@cutspec/mcp`) — 15 Tools
-Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `get_transcript`, `plan_dub`, `generate_tts`, `get_timeline_schema`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
+### Local stdio MCP (`@cutspec/mcp`) — 16 Tools
+Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `get_transcript`, `plan_dub`, `generate_tts`, `get_timeline_schema`, `list_caption_fonts`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
 
 ---
 
@@ -104,6 +107,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | Method & Path | Purpose | Key Payload / Notes |
 | :--- | :--- | :--- |
 | `GET /v1/schema` | Public JSON Schema | No auth required |
+| `GET /v1/fonts` | Bundled caption font catalog (`captions.font` ids) | No auth required |
 | `POST /v1/uploads/init` | Start Direct-to-R2 upload | `{"filename", "size_bytes", "content_type", "sha256"}` |
 | `POST /v1/uploads/{asset_id}/complete` | Finalize upload | `{}` (single) or `{"parts": [{"part_number", "etag"}]}` (multipart) |
 | `GET /v1/assets` | List workspace assets | Optional `?limit=` |

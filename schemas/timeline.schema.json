@@ -1160,7 +1160,20 @@
           ]
         },
         "preset": {
-          "type": "string"
+          "type": "string",
+          "description": "Caption style. clean (default): sentence-level white text with a soft outline. boxed: white text on a translucent dark box. karaoke: words already spoken turn highlight_color. hormozi_pop: short-video word-by-word pop with the current word in highlight_color. pill_box_emoji / gradient_pop / brand_pill: rounded pill backdrops with color emoji (RGBA overlay engine). Legacy aliases: clean_bold = clean, minimal_karaoke = karaoke.",
+          "enum": [
+            "clean",
+            "boxed",
+            "karaoke",
+            "hormozi_pop",
+            "pill_box_emoji",
+            "gradient_pop",
+            "brand_pill",
+            "clean_bold",
+            "minimal_karaoke"
+          ],
+          "default": "clean"
         },
         "engine": {
           "type": "string",
@@ -1171,13 +1184,40 @@
           ],
           "default": "auto"
         },
+        "font": {
+          "type": "string",
+          "description": "Bundled caption font (all SIL OFL 1.1, free for commercial videos). Chinese: noto_sans_sc (思源黑体, default), noto_serif_sc (思源宋体), lxgw_wenkai (霞鹜文楷), smiley_sans (得意黑), zcool_kuaile (站酷快乐体), zcool_qingke_huangyou (站酷庆科黄油体), ma_shan_zheng (马善政毛笔楷书). Latin only: inter, montserrat, poppins, bebas_neue, anton (Chinese characters then use noto_sans_sc). With font_url set, this font draws Chinese characters when the custom font has no Chinese glyphs.",
+          "enum": [
+            "noto_sans_sc",
+            "noto_serif_sc",
+            "lxgw_wenkai",
+            "smiley_sans",
+            "zcool_kuaile",
+            "zcool_qingke_huangyou",
+            "ma_shan_zheng",
+            "inter",
+            "montserrat",
+            "poppins",
+            "bebas_neue",
+            "anton"
+          ],
+          "default": "noto_sans_sc"
+        },
         "font_url": {
           "type": [
             "string",
             "null"
           ],
           "format": "uri",
-          "pattern": "^https?://.+"
+          "pattern": "^https?://.+",
+          "description": "Your own .ttf/.otf/.ttc font (https, max 15 MB; you are responsible for its license). Takes precedence over font. If it has no Chinese glyphs, Chinese characters and full-width punctuation use font (noto_sans_sc if font is Latin-only); other missing glyphs are not substituted. For a .ttc the Simplified Chinese face is used when present, else the first face."
+        },
+        "font_scale": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2,
+          "default": 1,
+          "description": "Multiplier on the default caption size (5.2% of the frame's shorter side, e.g. 56 px at 1080p)."
         },
         "max_words_per_line": {
           "type": "integer",
@@ -1500,6 +1540,11 @@
           "type": "boolean",
           "default": true,
           "description": "Separate and keep the original music/ambience under the dub (Demucs, billed per second)"
+        },
+        "translation_token": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "translation_token returned by plan_dub / POST /v1/media/dub-plan with translate=true. It vouches that segments (start, end, text) are the platform translation; editing any segment voids it. Required for lip_sync on the dubbed clip where lip-sync is only offered for verified translations."
         }
       }
     }

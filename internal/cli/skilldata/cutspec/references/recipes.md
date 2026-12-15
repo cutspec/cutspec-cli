@@ -18,6 +18,7 @@ Production-verified recipes you can adapt directly. Replace `asset://ast_...` wi
 12. [GPU AI Face-Tracking Auto-Reframe (9:16)](#12-gpu-ai-auto-reframe)
 13. [Iterating: Revise Caption Style and Trim, Then Re-Render](#13-iterating-revise-and-re-render)
 14. [Video Translation Dub (Sentence-Aligned Voice Clone + Lip-Sync)](#14-video-translation-dub-sentence-aligned-voice-clone--lip-sync)
+15. [Caption Fonts & Styles (Bundled OFL Fonts, Brand font_url with Chinese Fallback)](#15-caption-fonts-and-styles)
 
 ---
 
@@ -489,6 +490,7 @@ Or let the platform translate (managed mode, still 0 credits): `plan_dub({ ..., 
 ```
 
 - Leave `lip_sync.audio_source` empty: the dub voice track drives it. Without `lip_sync` you get a voice-over dub with original mouths.
+- `plan_dub` with `translate: true` also returns `translation_token`. Put it in `dub.translation_token` unchanged (with the `segments` as returned). Some servers (e.g. cutspec.dev) allow lip-sync only on platform-translated dubs and reject `lip_sync` without a valid token with `DUB_LIPSYNC_REQUIRES_VERIFIED_TRANSLATION`; editing a line, the source or `target_lang` invalidates it. Without lip-sync the token is not needed.
 - `voice` defaults to `{ "mode": "clone" }` (each speaker cloned from their original speech; `preset` + `voice` uses one stock voice; in clone mode `voice` is the fallback for a speaker with under 3s of speech). Give one speaker a different voice with `"speakers": [{ "id": 1, "voice": { "mode": "preset", "voice": "<id>" } }]`. `keep_background` defaults to `true` (Demucs separation, 1 credit/sec). `fit: { "max_tempo": 1.15, "overflow": "spill", "rewrite": false }` are the defaults; `"overflow": "fail"` fails the job instead of letting a line run late; `"rewrite": true` shortens overflowing lines with the managed model first; `"overflow": "stretch_video"` (+ `"max_stretch": 1.25`) slows the video while a too-long sentence is spoken instead of pushing later lines (the clip gets longer, so use it on single-clip dubs without timed overlays); `"align_pauses": false` turns phrase-by-phrase voicing off.
 - Several people in frame: add a `face` point per speaker (`"speakers": [{ "id": 0, "face": { "x": 0.32, "y": 0.35 } }, { "id": 1, "face": { "x": 0.71, "y": 0.38 } }]`) so lip-sync only changes the face of whoever is speaking.
 - With `captions.auto_asr` on a single dubbed clip, captions come straight from the dub lines and timings (no ASR).
@@ -500,3 +502,46 @@ Or let the platform translate (managed mode, still 0 credits): `plan_dub({ ..., 
 ```
 
 Unchanged lines, the background separation and the lip-sync chunks away from the changed line are reused from the cache and not charged again. Pass `measured_voice_rate` as `voice_rate` to `plan_dub` next time for tighter budgets.
+
+---
+
+## 15. Caption Fonts and Styles
+
+Landscape explainer with Chinese narration. The captions use the soft brush-like LXGW WenKai font, sentence-level, slightly larger than default. The `words` given here correct the ASR mistakes:
+
+```json
+"captions": {
+  "enabled": true,
+  "source": "words",
+  "preset": "clean",
+  "font": "lxgw_wenkai",
+  "font_scale": 1.1,
+  "words": [
+    { "word": "今天聊聊", "start": 0.2, "end": 1.0 },
+    { "word": "Claude", "start": 1.0, "end": 1.4 },
+    { "word": "的新能力。", "start": 1.4, "end": 2.3 }
+  ]
+}
+```
+
+The renderer spaces mixed text itself, so this shows as `今天聊聊Claude的新能力。` with no stray spaces. Lines longer than the frame wrap onto 2 balanced lines.
+
+Brand font with a Chinese fallback. Latin text uses the brand font; Chinese characters it lacks use Smiley Sans. The style is a punchy word-by-word pop:
+
+```json
+"captions": {
+  "enabled": true,
+  "source": "auto_asr",
+  "preset": "hormozi_pop",
+  "font_url": "https://cdn.example.com/fonts/BrandSans-Bold.ttf",
+  "font": "smiley_sans",
+  "highlight_color": "#00E0A4"
+}
+```
+
+Picking a look:
+- Talking-head / interview: `clean` with `noto_sans_sc`, or `noto_serif_sc` for documentaries.
+- Bright or busy footage: `boxed`.
+- Lyrics / language learning: `karaoke`.
+- TikTok/Shorts energy: `hormozi_pop` with `bebas_neue`/`anton`/`montserrat`, or `smiley_sans` for Chinese. For emoji pills, use `pill_box_emoji` with `engine: "skia"`.
+- Run `cutspec fonts` or MCP `list_caption_fonts` for the full catalog. A preview of every font and preset is in the docs (`/captions/font-<id>.png`, `/captions/preset-<preset>.png`).

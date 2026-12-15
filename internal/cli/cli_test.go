@@ -313,3 +313,29 @@ func TestAuthStatusVerifyAndInspectAssetURI(t *testing.T) {
 		t.Fatalf("expected injected asset_uri in remote inspect output, got: %s", out.String())
 	}
 }
+
+func TestFontsCommand(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := Run(context.Background(), []string{"fonts"}, nil, &out, &errBuf); code != 0 {
+		t.Fatalf("fonts exit %d: %s", code, errBuf.String())
+	}
+	for _, want := range []string{"noto_sans_sc (default)", "lxgw_wenkai", "霞鹜文楷", "bebas_neue", "font_url", "OFL"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("fonts output missing %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	if code := Run(context.Background(), []string{"fonts", "--json"}, nil, &out, &errBuf); code != 0 {
+		t.Fatalf("fonts --json exit %d: %s", code, errBuf.String())
+	}
+	var cat struct {
+		Default string `json:"default"`
+		Fonts   []struct {
+			ID string `json:"id"`
+		} `json:"fonts"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &cat); err != nil || cat.Default != "noto_sans_sc" || len(cat.Fonts) == 0 {
+		t.Fatalf("fonts --json = %v, %s", err, out.String())
+	}
+}

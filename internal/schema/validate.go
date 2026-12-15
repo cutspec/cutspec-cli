@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cutspec/cutspec-cli/internal/fontlib"
 )
 
 // Size guardrails. They bound the work one spec can trigger (downloads,
@@ -1237,13 +1239,40 @@ func ValidateTimeline(
 	// 5. Validate captions.
 	if spec.Captions != nil {
 		cap := spec.Captions
-		switch cap.Engine {
+		// Enum values are matched like the renderer reads them: case- and
+		// space-insensitive (captions.font is looked up the same way).
+		switch strings.ToLower(strings.TrimSpace(cap.Engine)) {
 		case "", "auto", "ass", "skia":
 		default:
 			errs = append(errs, ValidationError{
 				Field:   "captions.engine",
 				Code:    "INVALID_CAPTION_ENGINE",
 				Message: fmt.Sprintf("captions.engine %q must be auto, ass, or skia", cap.Engine),
+			})
+		}
+		if strings.TrimSpace(cap.Font) != "" {
+			if _, ok := fontlib.Lookup(cap.Font); !ok {
+				errs = append(errs, ValidationError{
+					Field:   "captions.font",
+					Code:    "UNKNOWN_CAPTION_FONT",
+					Message: fmt.Sprintf("captions.font %q is not a bundled font; use one of %s, or pass your own font with captions.font_url", cap.Font, strings.Join(fontlib.IDs(), ", ")),
+				})
+			}
+		}
+		if cap.FontScale != 0 && (cap.FontScale < 0.5 || cap.FontScale > 2) {
+			errs = append(errs, ValidationError{
+				Field:   "captions.font_scale",
+				Code:    "INVALID_FONT_SCALE",
+				Message: fmt.Sprintf("captions.font_scale %g must be between 0.5 and 2.0", cap.FontScale),
+			})
+		}
+		switch strings.ToLower(strings.TrimSpace(cap.Preset)) {
+		case "", "clean", "boxed", "karaoke", "hormozi_pop", "minimal_karaoke", "clean_bold", "pill_box_emoji", "gradient_pop", "brand_pill":
+		default:
+			errs = append(errs, ValidationError{
+				Field:   "captions.preset",
+				Code:    "INVALID_CAPTION_PRESET",
+				Message: fmt.Sprintf("captions.preset %q must be one of clean, boxed, karaoke, hormozi_pop, minimal_karaoke, clean_bold, pill_box_emoji, gradient_pop, brand_pill", cap.Preset),
 			})
 		}
 		if cap.FontURL != nil && strings.TrimSpace(*cap.FontURL) != "" && urlValidator != nil {
