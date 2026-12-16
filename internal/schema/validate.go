@@ -94,6 +94,32 @@ type ValidationError struct {
 	SuggestedPatch []jsonpatch.Operation `json:"suggested_patch,omitempty"`
 }
 
+// validTextStyle, validTextPosition and validCaptionPosition are the
+// accepted values, shared with LintTimeline so it skips invalid ones.
+func validTextStyle(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "title_card", "lower_third", "cta_banner", "pill_badge":
+		return true
+	}
+	return false
+}
+
+func validTextPosition(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "top_left", "top_center", "top_right", "center", "bottom_left", "bottom_center", "bottom_right":
+		return true
+	}
+	return false
+}
+
+func validCaptionPosition(s string) bool {
+	switch s {
+	case "", "top_center", "middle_center", "bottom_center":
+		return true
+	}
+	return false
+}
+
 // resolutionInRange reports whether w x h is within the supported output
 // size, 16x16..7680x4320.
 func resolutionInRange(w, h int) bool {
@@ -1078,18 +1104,14 @@ func ValidateTimeline(
 				Message: fmt.Sprintf("text_overlays[%d] timing [%.2f, %.2f] is invalid", i, to.Start, to.End),
 			})
 		}
-		switch strings.ToLower(strings.TrimSpace(to.Style)) {
-		case "", "title_card", "lower_third", "cta_banner", "pill_badge":
-		default:
+		if !validTextStyle(to.Style) {
 			errs = append(errs, ValidationError{
 				Field:   fmt.Sprintf("text_overlays[%d].style", i),
 				Code:    "INVALID_TEXT_STYLE",
 				Message: fmt.Sprintf("text_overlays[%d].style %q is unsupported", i, to.Style),
 			})
 		}
-		switch strings.ToLower(strings.TrimSpace(to.Position)) {
-		case "", "top_left", "top_center", "top_right", "center", "bottom_left", "bottom_center", "bottom_right":
-		default:
+		if !validTextPosition(to.Position) {
 			errs = append(errs, ValidationError{
 				Field:   fmt.Sprintf("text_overlays[%d].position", i),
 				Code:    "INVALID_TEXT_POSITION",
@@ -1314,9 +1336,7 @@ func ValidateTimeline(
 				Message: "captions.source is \"words\" but captions.words is empty; provide word timings or use source \"auto_asr\"",
 			})
 		}
-		switch cap.Position {
-		case "", "top_center", "middle_center", "bottom_center":
-		default:
+		if !validCaptionPosition(cap.Position) {
 			errs = append(errs, ValidationError{
 				Field:   "captions.position",
 				Code:    "INVALID_CAPTION_POSITION",

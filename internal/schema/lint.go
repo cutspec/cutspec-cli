@@ -79,7 +79,9 @@ func lintAfterEnd(spec *TimelineSpec, total float64) []ValidationError {
 // band as the burned-in captions while both are on screen.
 func lintCaptionTextOverlap(spec *TimelineSpec, total float64) []ValidationError {
 	cap := spec.Captions
-	if cap == nil || !cap.Enabled || len(spec.TextOverlays) == 0 {
+	// An invalid position already has its error; guessing where it would
+	// land and suggesting a move from there would only mislead.
+	if cap == nil || !cap.Enabled || len(spec.TextOverlays) == 0 || !validCaptionPosition(cap.Position) {
 		return nil
 	}
 	capBand := captionBand(cap.Position)
@@ -97,6 +99,10 @@ func lintCaptionTextOverlap(spec *TimelineSpec, total float64) []ValidationError
 
 	var ws []ValidationError
 	for i, to := range spec.TextOverlays {
+		// Invalid values (and inverted timings) already have their errors.
+		if !validTextPosition(to.Position) || !validTextStyle(to.Style) || to.End <= to.Start {
+			continue
+		}
 		pos := TextCardPosition(to.Style, to.Position)
 		if textCardBand(pos) != capBand || to.End <= capStart || to.Start >= capEnd {
 			continue
