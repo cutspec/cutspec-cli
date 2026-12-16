@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cutspec/cutspec-cli/internal/fontlib"
+	"github.com/cutspec/cutspec-cli/internal/jsonpatch"
 )
 
 // Size guardrails. They bound the work one spec can trigger (downloads,
@@ -80,10 +81,23 @@ func DefaultLimits() ValidationLimits {
 
 // ValidationError describes a specific semantic or guardrail error in a TimelineSpec,
 // phrased to help LLM callers self-correct on retry.
+//
+// Path, Severity and SuggestedPatch are filled in by Annotate (see
+// diagnostics.go): Path is the RFC 6901 pointer of Field, and SuggestedPatch is
+// an RFC 6902 patch that fixes the problem, given only when the fix is certain.
 type ValidationError struct {
-	Field   string `json:"field"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Field          string                `json:"field"`
+	Code           string                `json:"code"`
+	Message        string                `json:"message"`
+	Path           string                `json:"path,omitempty"`
+	Severity       string                `json:"severity,omitempty"`
+	SuggestedPatch []jsonpatch.Operation `json:"suggested_patch,omitempty"`
+}
+
+// resolutionInRange reports whether w x h is within the supported output
+// size, 16x16..7680x4320.
+func resolutionInRange(w, h int) bool {
+	return w >= 16 && w <= 7680 && h >= 16 && h <= 4320
 }
 
 func (e ValidationError) Error() string {
@@ -176,7 +190,7 @@ func ValidateTimeline(
 	} else {
 		w, _ := strconv.Atoi(resMatch[1])
 		h, _ := strconv.Atoi(resMatch[2])
-		if w < 16 || w > 7680 || h < 16 || h > 4320 {
+		if !resolutionInRange(w, h) {
 			errs = append(errs, ValidationError{
 				Field:   "output.resolution",
 				Code:    "RESOLUTION_OUT_OF_RANGE",
@@ -1359,7 +1373,7 @@ func ValidateTimeline(
 	// 6. Validate dub (video translation dubbing).
 	errs = append(errs, validateDub(spec)...)
 
-	return errs
+	return annotate(spec, errs, SeverityError, limits)
 }
 
 func tooMany(field string, got, max int) ValidationError {

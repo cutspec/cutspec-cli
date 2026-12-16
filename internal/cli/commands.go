@@ -856,12 +856,23 @@ func cmdValidate(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		return errors.New("timeline validation failed")
 	}
 	errs := schema.ValidateTimeline(ctx, spec, schema.DefaultLimits(), nil)
+	// Same non-blocking checks as POST /v1/renders/validate, minus the ones
+	// that need the uploaded assets (--remote runs those).
+	warnings := schema.LintTimeline(spec)
+	// [] rather than null in --json, like the API.
+	if errs == nil {
+		errs = []schema.ValidationError{}
+	}
+	if warnings == nil {
+		warnings = []schema.ValidationError{}
+	}
 	if len(errs) > 0 {
 		res := map[string]any{
 			"valid":         false,
 			"has_gpu_stage": schema.HasGPUStage(spec),
 			"duration_sec":  schema.TotalDurationSeconds(spec),
 			"errors":        errs,
+			"warnings":      warnings,
 		}
 		b, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Fprintln(stdout, string(b))
@@ -889,14 +900,33 @@ func cmdValidate(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		"has_gpu_stage": schema.HasGPUStage(spec),
 		"duration_sec":  schema.TotalDurationSeconds(spec),
 		"errors":        errs,
+		"warnings":      warnings,
 	}
 	if *asJSON {
 		b, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Fprintln(stdout, string(b))
 	} else {
 		fmt.Fprintf(stdout, "VALID (duration=%.2fs, gpu=%v)\n", schema.TotalDurationSeconds(spec), schema.HasGPUStage(spec))
+		writeValidationWarnings(stdout, warnings)
 	}
 	return nil
+}
+
+// writeValidationWarnings prints lint warnings one per line, each followed by
+// its suggested_patch (RFC 6902) when the fix is certain.
+func writeValidationWarnings(w io.Writer, warnings []schema.ValidationError) {
+	for _, v := range warnings {
+		where := v.Path
+		if where == "" {
+			where = v.Field
+		}
+		fmt.Fprintf(w, "warning %s at %s: %s\n", v.Code, where, v.Message)
+		if len(v.SuggestedPatch) > 0 {
+			if b, err := json.Marshal(v.SuggestedPatch); err == nil {
+				fmt.Fprintf(w, "  suggested_patch: %s\n", b)
+			}
+		}
+	}
 }
 
 // --- render ---
@@ -977,6 +1007,42 @@ func cmdRender(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 }
 
 // --- status ---
+
+// qualityReport is the part of a job's quality_report (the machine-readable
+// check of the finished output) that the text output shows.
+type qualityReport struct {
+	IntegratedLUFS *float64 `json:"integrated_lufs"`
+	TruePeakDBTP   *float64 `json:"true_peak_dbtp"`
+	Warnings       []struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"warnings"`
+}
+
+// writeQualityReport prints the loudness line and one line per warning; the
+// full report (black/frozen/silent segments) is in --json.
+func writeQualityReport(w io.Writer, q *qualityReport) {
+	if q == nil {
+		return
+	}
+	var parts []string
+	if q.IntegratedLUFS != nil {
+		parts = append(parts, fmt.Sprintf("loudness=%.1f LUFS", *q.IntegratedLUFS))
+	}
+	if q.TruePeakDBTP != nil {
+		parts = append(parts, fmt.Sprintf("true_peak=%.1f dBTP", *q.TruePeakDBTP))
+	}
+	if len(q.Warnings) == 0 {
+		parts = append(parts, "no warnings")
+	}
+	// No audio track and some warnings: the warning lines say it all.
+	if len(parts) > 0 {
+		fmt.Fprintf(w, "quality: %s\n", strings.Join(parts, ", "))
+	}
+	for _, qw := range q.Warnings {
+		fmt.Fprintf(w, "quality warning %s: %s\n", qw.Code, qw.Message)
+	}
+}
 
 func cmdStatus(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
@@ -1134,6 +1200,7 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 			ErrorMessage     string         `json:"error_message"`
 			ParentJobID      string         `json:"parent_job_id"`
 			CacheSavings     map[string]int `json:"cache_savings"`
+			QualityReport    *qualityReport `json:"quality_report"`
 			Stages           []struct {
 				StageName   string     `json:"stage_name"`
 				Status      string     `json:"status"`
@@ -1201,6 +1268,7 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 			if st.ContactSheetURL != "" {
 				fmt.Fprintf(stdout, "contact_sheet_url: %s\n", st.ContactSheetURL)
 			}
+			writeQualityReport(stdout, st.QualityReport)
 			if localOut != nil {
 				fmt.Fprintf(stdout, "output_file: %s (%.2f MB, %.2fs, %dx%d @ %.2ffps, %s/%s)\n",
 					outPath, float64(localOut.SizeBytes)/(1024*1024), localOut.DurationSec,

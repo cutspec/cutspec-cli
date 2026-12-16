@@ -51,7 +51,8 @@ cutspec dub-plan talk.mp4 --language zh --target-lang en [--voice-rate 4.2] [--t
 # TTS Voiceover Synthesis (Fish Audio s3-pro + OpenAI-compatible /audio/speech) -> asset://...
 cutspec tts "Hello from CutSpec" [--provider auto|fish_audio|openai_compat] [--voice ...] [--speed 1.0] [--ref-audio sample.wav --ref-text "Exact transcript"] [-o voice.mp3] --json
 
-# Schema & Validation (validate --remote always runs fast offline check with enum hints first)
+# Schema & Validation (validate --remote always runs fast offline check with enum hints first;
+# only --remote checks asset:// sources against the uploaded media)
 cutspec schema [--enums | --section <name>]
 cutspec fonts [--json]                     # bundled caption fonts for captions.font (OFL, free for commercial use)
 cutspec validate timeline.json --json
@@ -89,9 +90,9 @@ cutspec assets delete <asset_id>
 10. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (15 credits / 1,000 UTF-8 bytes).
 11. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
 12. `list_caption_fonts` — The 12 bundled caption fonts for `captions.font` (id, Chinese/English name, scripts, style, best use; all SIL OFL 1.1) and how Chinese falls back to them when a `captions.font_url` font has no Chinese glyphs. 0 credits.
-13. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`).
+13. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`). Returns `errors` (block the render, incl. missing/unready/expired `asset://` sources and clips ending past the uploaded media) and `warnings` (render proceeds); each entry has `path` (JSON Pointer) and, when the fix is certain, `suggested_patch` (RFC 6902 ops to apply before validating again).
 14. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
-15. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url` (`job_id`).
+15. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url`, `contact_sheet_url`, and `quality_report` once done (loudness, black/frozen/silent segments, `warnings`) (`job_id`).
 16. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately, refunding reserved credits atomically (`job_id`).
 17. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
 18. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
@@ -121,10 +122,10 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | `POST /v1/media/transcript` | Word-level ASR transcript | `{"source", "language": "en"}` |
 | `POST /v1/media/dub-plan` | Dub plan for video translation: diarized sentences with time windows and syllable budgets | `{"source", "language": "zh", "target_lang": "en", "voice_rate": 4.2, "translate": false, "glossary": {}}` |
 | `POST /v1/media/tts` | Synthesize TTS voiceover -> `asset://...` | `{"text", "provider": "auto|fish_audio|openai_compat", "voice", "model", "speed", "format", "reference_audio"}` |
-| `POST /v1/renders/validate` | Dry-run validate + estimate | Raw Timeline JSON body; returns `valid`, `estimated_credits`, itemized `credits_breakdown`, `has_gpu_stage`, self-healing `errors` |
+| `POST /v1/renders/validate` | Dry-run validate + estimate | Raw Timeline JSON body; returns `valid`, `estimated_credits`, itemized `credits_breakdown`, `has_gpu_stage`, `errors` and `warnings` (each with `path` and, when certain, `suggested_patch`); checks `asset://` sources against the uploaded media |
 | `POST /v1/renders` | Submit async render (`202`) | Raw Timeline JSON body + `Idempotency-Key` header; returns `remaining_credits` & optional `low_balance_warning` |
 | `GET /v1/renders` | List recent render jobs | Workspace-scoped |
-| `GET /v1/renders/{id}` | Poll render status & URLs | Returns `status`, `progress`, `stages`, `output_url`, `thumbnail_url`, `actual_credits`, `credits_breakdown`, `cache_savings`, `parent_job_id` |
+| `GET /v1/renders/{id}` | Poll render status & URLs | Returns `status`, `progress`, `stages`, `output_url`, `thumbnail_url`, `contact_sheet_url`, `quality_report`, `actual_credits`, `credits_breakdown`, `cache_savings`, `parent_job_id` |
 | `POST /v1/renders/{id}/cancel` | Cancel active render job | Refunds reserved credits atomically & releases concurrency slot |
 | `POST /v1/renders/{id}/retry` | Retry failed render job | Re-submits original payload (`202 Accepted` with new `job_id`); optional body `{"refresh": true}` |
 | `POST /v1/renders/{id}/revise` | Re-render with only the changes | `{"patch": [RFC 6902 ops], "dry_run": false, "refresh": false}` + optional `Idempotency-Key`; `202` new job with `parent_job_id`, `200` dry run (`timeline`, `valid`, `estimated_credits`), `422 invalid_patch` (`details[0].index` = failing op) |

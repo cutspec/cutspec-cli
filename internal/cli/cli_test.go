@@ -80,12 +80,84 @@ func TestSchemaAndOfflineValidate(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil || res["valid"] != true {
 		t.Fatalf("expected valid=true, got %s", out.String())
 	}
+	if errs, ok := res["errors"].([]any); !ok || len(errs) != 0 {
+		t.Fatalf("expected \"errors\": [], got %s", out.String())
+	}
 
 	invalidSpec := `{"output":{"format":"mp4","resolution":"320x180","fps":24},"sources":{},"timeline":[]}`
 	out.Reset()
 	errBuf.Reset()
 	if code := Run(context.Background(), []string{"validate", "-"}, strings.NewReader(invalidSpec), &out, &errBuf); code == 0 {
 		t.Fatalf("expected non-zero exit for invalid spec")
+	}
+}
+
+func TestOfflineValidateReportsWarnings(t *testing.T) {
+	// Valid, but the thumbnail is past the 1.5 s video: a warning with a fix.
+	spec := `{"output":{"format":"mp4","resolution":"320x180","fps":24,"thumbnail":{"enabled":true,"at_seconds":9}},"sources":{"a":"asset://ast_1"},"timeline":[{"source":"a","start":0,"end":1.5}]}`
+
+	var out, errBuf bytes.Buffer
+	if code := Run(context.Background(), []string{"validate", "--json", "-"}, strings.NewReader(spec), &out, &errBuf); code != 0 {
+		t.Fatalf("exit=%d out=%s err=%s", code, out.String(), errBuf.String())
+	}
+	var res struct {
+		Valid    bool `json:"valid"`
+		Warnings []struct {
+			Code           string            `json:"code"`
+			Path           string            `json:"path"`
+			SuggestedPatch []json.RawMessage `json:"suggested_patch"`
+		} `json:"warnings"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("parse: %v\n%s", err, out.String())
+	}
+	if !res.Valid || len(res.Warnings) != 1 || res.Warnings[0].Code != "THUMBNAIL_AFTER_END" ||
+		res.Warnings[0].Path != "/output/thumbnail/at_seconds" || len(res.Warnings[0].SuggestedPatch) != 1 {
+		t.Fatalf("unexpected result: %s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := Run(context.Background(), []string{"validate", "-"}, strings.NewReader(spec), &out, &errBuf); code != 0 {
+		t.Fatalf("text mode exit=%d err=%s", code, errBuf.String())
+	}
+	text := out.String()
+	if !strings.HasPrefix(text, "VALID") || !strings.Contains(text, "warning THUMBNAIL_AFTER_END at /output/thumbnail/at_seconds") ||
+		!strings.Contains(text, `suggested_patch: [{"op":"replace","path":"/output/thumbnail/at_seconds"`) {
+		t.Fatalf("text output missing the warning:\n%s", text)
+	}
+}
+
+func TestWriteQualityReport(t *testing.T) {
+	var q qualityReport
+	if err := json.Unmarshal([]byte(`{"integrated_lufs":-14.2,"true_peak_dbtp":-0.4,"black_segments":[{"start":0,"end":1.5}],
+		"warnings":[{"code":"BLACK_SEGMENT","message":"the picture is black from 0.00s to 1.50s"}]}`), &q); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeQualityReport(&out, &q)
+	want := "quality: loudness=-14.2 LUFS, true_peak=-0.4 dBTP\n" +
+		"quality warning BLACK_SEGMENT: the picture is black from 0.00s to 1.50s\n"
+	if out.String() != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+
+	out.Reset()
+	writeQualityReport(&out, &qualityReport{})
+	if out.String() != "quality: no warnings\n" {
+		t.Fatalf("clean report: %q", out.String())
+	}
+	// No audio track: no loudness line, only the warnings.
+	out.Reset()
+	writeQualityReport(&out, &qualityReport{Warnings: q.Warnings})
+	if out.String() != "quality warning BLACK_SEGMENT: the picture is black from 0.00s to 1.50s\n" {
+		t.Fatalf("report without audio: %q", out.String())
+	}
+
+	out.Reset()
+	writeQualityReport(&out, nil)
+	if out.Len() != 0 {
+		t.Fatalf("no report must print nothing, got %q", out.String())
 	}
 }
 
