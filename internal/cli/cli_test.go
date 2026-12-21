@@ -411,3 +411,31 @@ func TestFontsCommand(t *testing.T) {
 		t.Fatalf("fonts --json = %v, %s", err, out.String())
 	}
 }
+
+// Installing the Skill for another deployment points it at that API.
+func TestSkillAddUsesConfiguredAPI(t *testing.T) {
+	t.Setenv("CUTSPEC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("CUTSPEC_API_URL", "https://api.cutspec.cn/")
+	dest := filepath.Join(t.TempDir(), "cutspec")
+	var out, errBuf bytes.Buffer
+	if code := Run(context.Background(), []string{"skill", "add", "--dir", dest}, nil, &out, &errBuf); code != 0 {
+		t.Fatalf("skill add exit=%d stderr=%s", code, errBuf.String())
+	}
+	b, err := os.ReadFile(filepath.Join(dest, "references", "api-and-mcp.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "api.cutspec.dev") || !strings.Contains(string(b), "https://api.cutspec.cn") {
+		t.Fatalf("skill not pointed at the configured API:\n%s", b)
+	}
+	if skillAPIRewriter(DefaultAPIURL) != nil {
+		t.Fatal("default API must install the Skill unchanged")
+	}
+}
+
+func TestSkillAPIRewriterKeepsPathPrefix(t *testing.T) {
+	r := skillAPIRewriter("https://cutspec.cn/api/")
+	if got := r.Replace("https://api.cutspec.dev/mcp and api.cutspec.dev/v1"); got != "https://cutspec.cn/api/mcp and cutspec.cn/api/v1" {
+		t.Fatalf("got %s", got)
+	}
+}

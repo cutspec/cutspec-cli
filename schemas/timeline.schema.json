@@ -1087,7 +1087,7 @@
               "text": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 10000
+                "maxLength": 5000
               },
               "provider": {
                 "type": "string",
@@ -1102,7 +1102,7 @@
                 "type": "string",
                 "description": "Optional source alias from top-level sources for Fish Audio zero-shot voice cloning."
               },
-              "reference_text": { "type": "string" }
+              "reference_text": { "type": "string", "maxLength": 1000 }
             }
           },
           "volume": {

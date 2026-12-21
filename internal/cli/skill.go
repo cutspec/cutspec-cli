@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -93,8 +94,11 @@ func cmdSkillAdd(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
+	// The Skill is written for api.cutspec.dev: point it at the API this CLI
+	// is configured for (CUTSPEC_API_URL / auth set-key --api-url).
+	cfg, _ := LoadConfig()
 	for i := range dests {
-		n, err := extractEmbeddedSkill(dests[i].Path)
+		n, err := extractEmbeddedSkill(dests[i].Path, cfg.APIURL)
 		if err != nil {
 			return fmt.Errorf("install to %s: %w", dests[i].Path, err)
 		}
@@ -228,7 +232,8 @@ func resolveSkillDestinations(target string) ([]resolvedDest, error) {
 	return nil, errors.New("unknown target: " + target + " (valid: auto, claude, cursor, codex, openclaw, antigravity, agents, project, all)")
 }
 
-func extractEmbeddedSkill(destDir string) (int, error) {
+func extractEmbeddedSkill(destDir, apiURL string) (int, error) {
+	rewrite := skillAPIRewriter(apiURL)
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return 0, err
 	}
@@ -249,6 +254,9 @@ func extractEmbeddedSkill(destDir string) (int, error) {
 		if rerr != nil {
 			return rerr
 		}
+		if rewrite != nil && strings.HasSuffix(p, ".md") {
+			data = []byte(rewrite.Replace(string(data)))
+		}
 		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 			return err
 		}
@@ -259,4 +267,20 @@ func extractEmbeddedSkill(destDir string) (int, error) {
 		return nil
 	})
 	return count, err
+}
+
+// skillAPIRewriter replaces https://api.cutspec.dev (and the bare host) in
+// the Skill with apiURL; nil when apiURL is the default.
+func skillAPIRewriter(apiURL string) *strings.Replacer {
+	apiURL = strings.TrimRight(strings.TrimSpace(apiURL), "/")
+	if apiURL == "" || apiURL == DefaultAPIURL {
+		return nil
+	}
+	pairs := []string{DefaultAPIURL, apiURL}
+	if u, err := url.Parse(apiURL); err == nil && u.Host != "" {
+		// Keep a path prefix (https://cutspec.cn/api): "api.cutspec.dev/mcp"
+		// must become "cutspec.cn/api/mcp", like the full URL.
+		pairs = append(pairs, strings.TrimPrefix(DefaultAPIURL, "https://"), u.Host+strings.TrimRight(u.Path, "/"))
+	}
+	return strings.NewReplacer(pairs...)
 }

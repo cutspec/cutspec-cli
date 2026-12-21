@@ -283,7 +283,7 @@ Generate a native lip-synced 24fps talking-head video **with synchronized speech
 - `voice_style`: optional voice timbre/delivery description (max 400 chars, used with `speech`)
 - `width`, `height`: integers `320`–`1280` (default `832×480`, snapped to multiples of 16)
 - `seed`: optional non-negative integer for deterministic generation
-- **Duration & billing**: up to `12.0s` per clip (automatically snapped to MiniMax-H3 valid frame lengths `n % 17 == 5`, `39`–`243` frames at `24 fps`, e.g., `5.17s = 124f`, `8.0s = 192f`, `10.1s = 243f`); billed at **15 credits/sec** + base render.
+- **Duration & billing**: up to `12.0s` per clip (automatically snapped to MiniMax-H3 valid frame lengths `n % 17 == 5`, `39`–`243` frames at `24 fps`, e.g., `5.17s = 124f`, `8.0s = 192f`, `10.1s = 243f`); billed at **25 credits/sec** + base render.
 - **Composability**: runs before `auto_reframe`, `background_removal`, `frame_interpolation` (RIFE), `captions`, `overlays`, `audio_overlay` (BGM ducking), and `loudnorm`, so a generated digital human can be matted onto slides, reframed to 9:16, interpolated to 60fps, and captioned in a single Timeline JSON.
 
 ---
@@ -291,7 +291,7 @@ Generate a native lip-synced 24fps talking-head video **with synchronized speech
 ## 12. TTS Voiceover & Fish Audio `s3-pro` Emotion / Scoped Tags
 
 Available via `POST /v1/media/tts`, CLI `cutspec tts`, MCP `generate_tts`, or inline `audio_overlay[].tts`:
-- **Pricing**: **15 credits / 1,000 UTF-8 bytes** (minimum 1 credit; ~45 credits per 1,000 CJK chars / ~10 credits per 1-min Mandarin voiceover). Failed synthesis automatically refunds 100% of credits.
+- **Pricing**: **20 credits / 1,000 UTF-8 bytes** (minimum 1 credit; ~60 credits per 1,000 CJK chars / ~13 credits per 1-min Mandarin voiceover). A synthesis that fails is not charged. Text is limited to 5,000 characters (instructions and reference_text 1,000 each).
 - **Providers**:
   - `fish_audio` (default model: **`s3-pro`**) — multilingual (ZH/EN/JA/KO+), supports zero-shot voice cloning (`reference_audio` / `reference_source`) and inline emotion/prosody direction.
   - `openai_compat` — standard `POST /audio/speech` (works with GateMux `qwen-audio-3.0-tts-plus`, OpenAI `gpt-4o-mini-tts`, DashScope, etc.; supports `instructions`).
@@ -334,7 +334,7 @@ Replaces the speech of one clip with translated lines, each voiced and fitted to
 - **`stretch_video` caveat**: the dubbed clip gets longer by `metrics.video_stretch.added_sec`; overlays, captions and other timings after a stretched sentence are not moved, so prefer it for a single-clip dub without timed overlays.
 - **Clone check**: each cloned speaker gets a `similarity` score (speaker-embedding cosine of the dub vs. the original voice) in `metrics.dub.speakers[]`; below 0.4 it is flagged `clone_low_similarity` (try a longer/cleaner source or a preset voice). Never fails the render.
 - **Lip-sync on a dub**: the dubbed clip is lip-synced in chunks cut at speech pauses; each chunk is cached on its own, so a revise that changes one line re-renders (and bills) only the chunks around it (with `stretch_video`, a change that moves the stretched video re-renders every chunk) (`LIPSYNC` metrics `dub_chunks`: `cached_chunks`, `rendered_chunks`, `silent_chunks`).
-- **Billing**: each line at the TTS rate (15 credits / 1,000 UTF-8 bytes, min 1 per line) + 1 credit/sec separation (`credits_breakdown.dub`); lip-sync and render as usual. Cached lines and separation are free on revise.
+- **Billing**: each line at the TTS rate (20 credits / 1,000 UTF-8 bytes, min 1 per line) + 2 credits/sec separation (`credits_breakdown.dub`); lip-sync and render as usual. Cached lines and separation are free on revise.
 - **Result**: the clip is muted and two `audio_overlay` tracks are added (`_dub_bgm` role `bgm`, `_dub_voice` role `voiceover`). With `captions.auto_asr`, when the dubbed clip is the only clip and no other voiceover/TTS track is mixed in, captions are built directly from the dub lines and their final timings (no ASR; `metrics.captions_source: "dub"`); otherwise ASR transcribes the dubbed speech.
 
 ---

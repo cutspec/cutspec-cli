@@ -672,13 +672,13 @@ func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) er
 func cmdTTS(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("tts", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	provider := fs.String("provider", "auto", "TTS provider: auto, fish_audio, or openai_compat")
+	provider := fs.String("provider", "auto", "TTS provider: auto, fish_audio, openai_compat, or dashscope")
 	voice := fs.String("voice", "", "Voice preset name or Fish Audio reference_id")
 	model := fs.String("model", "", "Optional TTS model override")
 	speed := fs.Float64("speed", 1.0, "Speaking speed (0.5-2.0)")
 	format := fs.String("format", "mp3", "Audio format: mp3 or wav")
 	instructions := fs.String("instructions", "", "Optional delivery style instructions (openai_compat)")
-	refAudio := fs.String("ref-audio", "", "Optional local file, asset://, or https:// reference audio for voice cloning (fish_audio)")
+	refAudio := fs.String("ref-audio", "", "Optional local file, asset://, or https:// reference audio for voice cloning (fish_audio, dashscope)")
 	refText := fs.String("ref-text", "", "Optional transcript of --ref-audio")
 	textFile := fs.String("file", "", "Read text script from file (or - for stdin)")
 	outPath := fs.String("o", "", "Download synthesized audio to local file")
@@ -709,7 +709,7 @@ func cmdTTS(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		}
 	}
 	if text == "" {
-		return errors.New("usage: cutspec tts [--provider auto|fish_audio|openai_compat] [--voice ...] [--model ...] [--speed 1.0] [--format mp3|wav] [--ref-audio clip.wav] [-o out.mp3] [--json] <text | - | --file script.txt>")
+		return errors.New("usage: cutspec tts [--provider auto|fish_audio|openai_compat|dashscope] [--voice ...] [--model ...] [--speed 1.0] [--format mp3|wav] [--ref-audio clip.wav] [-o out.mp3] [--json] <text | - | --file script.txt>")
 	}
 
 	client, err := newClientFromFlags(*apiURL, *apiKey)

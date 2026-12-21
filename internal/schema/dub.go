@@ -230,12 +230,12 @@ func validateDubVoice(field string, v *DubVoice) []ValidationError {
 		add(field+".mode", "INVALID_DUB_VOICE_MODE", "%s.mode %q must be clone or preset", field, v.Mode)
 	}
 	switch v.Provider {
-	case "", "auto", "fish_audio", "openai_compat":
+	case "", "auto", "fish_audio", "openai_compat", "dashscope":
 	default:
-		add(field+".provider", "INVALID_TTS_PROVIDER", "%s.provider %q must be auto, fish_audio or openai_compat", field, v.Provider)
+		add(field+".provider", "INVALID_TTS_PROVIDER", "%s.provider %q must be auto, fish_audio, openai_compat or dashscope", field, v.Provider)
 	}
 	if mode != "preset" && v.Provider == "openai_compat" {
-		add(field+".provider", "DUB_CLONE_UNSUPPORTED", "voice cloning needs fish_audio; use %s.mode \"preset\" with openai_compat", field)
+		add(field+".provider", "DUB_CLONE_UNSUPPORTED", "voice cloning needs fish_audio or dashscope; use %s.mode \"preset\" with openai_compat", field)
 	}
 	return errs
 }

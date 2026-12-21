@@ -408,12 +408,12 @@ type TransitionSpec struct {
 
 type AudioTTSSpec struct {
 	Text            string  `json:"text"`
-	Provider        string  `json:"provider,omitempty"`         // auto | fish_audio | openai_compat
+	Provider        string  `json:"provider,omitempty"`         // auto | fish_audio | openai_compat | dashscope
 	Voice           string  `json:"voice,omitempty"`            // preset voice or Fish Audio reference_id
 	Model           string  `json:"model,omitempty"`            // model override
 	Speed           float64 `json:"speed,omitempty"`            // 0.5 - 2.0
 	Instructions    string  `json:"instructions,omitempty"`     // optional delivery instructions (openai_compat)
-	ReferenceSource string  `json:"reference_source,omitempty"` // optional source key for zero-shot voice cloning (fish_audio)
+	ReferenceSource string  `json:"reference_source,omitempty"` // optional source key for voice cloning (fish_audio, dashscope)
 	ReferenceText   string  `json:"reference_text,omitempty"`   // optional transcript of reference_source
 }
 

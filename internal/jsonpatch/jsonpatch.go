@@ -19,6 +19,13 @@ const MaxOperations = 1000
 // cannot exponentially amplify memory (JSON Patch billion-laughs DoS).
 const MaxOutputBytes = 2 << 20 // 2 MiB
 
+// MaxWork caps, in estimated JSON bytes, how much of the document one patch
+// may measure, copy, compare or shift. Each operation is charged only for the
+// values it touches, so ordinary patches cost a few times their own size and
+// stay far below it; without the cap ~1000 cheap operations against a 2 MiB
+// document would each walk the whole tree (CPU DoS on the shared API).
+const MaxWork = 16 * MaxOutputBytes
+
 // Operation is one RFC 6902 operation.
 type Operation struct {
 	Op    string          `json:"op"`
@@ -69,12 +76,19 @@ func Apply(doc, patch []byte) ([]byte, error) {
 	if err != nil {
 		return nil, &Error{Index: -1, Message: "document is not valid JSON: " + err.Error()}
 	}
+	// size tracks estimateSize(root) incrementally: one full walk here, then
+	// each operation adjusts it by the size of what it adds or removes.
+	size, ok := estimateSize(root, MaxOutputBytes)
+	if !ok {
+		return nil, &Error{Index: -1, Message: fmt.Sprintf("document exceeds %d byte limit", MaxOutputBytes)}
+	}
+	w := &work{left: MaxWork}
 	for i, op := range ops {
-		root, err = applyOne(root, op)
+		root, size, err = applyOne(root, op, size, w)
 		if err != nil {
 			return nil, &Error{Index: i, Op: op.Op, Path: op.Path, Message: err.Error()}
 		}
-		if _, ok := estimateSize(root, MaxOutputBytes); !ok {
+		if size > MaxOutputBytes {
 			return nil, &Error{Index: i, Op: op.Op, Path: op.Path, Message: fmt.Sprintf("patched document exceeds %d byte limit", MaxOutputBytes)}
 		}
 	}
@@ -101,87 +115,216 @@ func decode(b []byte) (any, error) {
 	return v, nil
 }
 
-func applyOne(root any, op Operation) (any, error) {
+// applyOne applies op to root, whose estimated size is size, and returns the
+// new root and its estimated size. w is charged for every value it measures,
+// compares or copies and every array element it shifts.
+func applyOne(root any, op Operation, size int, w *work) (any, int, error) {
 	path, err := parsePointer(op.Path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	value := func() (any, error) {
+	value := func() (any, int, error) {
 		if len(op.Value) == 0 {
-			return nil, fmt.Errorf("%q requires a value", op.Op)
+			return nil, 0, fmt.Errorf("%q requires a value", op.Op)
 		}
-		return decode(op.Value)
+		v, err := decode(op.Value)
+		if err != nil {
+			return nil, 0, err
+		}
+		n, err := w.measure(v)
+		return v, n, err
 	}
 	switch op.Op {
 	case "add":
-		v, err := value()
+		v, vs, err := value()
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		return add(root, path, v)
+		d, err := addDelta(root, path, vs, size, w)
+		if err != nil {
+			return nil, 0, err
+		}
+		root, err = add(root, path, v)
+		return root, size + d, err
 	case "remove":
 		if len(path) == 0 {
-			return nil, fmt.Errorf("cannot remove the whole document")
+			return nil, 0, fmt.Errorf("cannot remove the whole document")
 		}
-		return update(root, path, removeIn)
-	case "replace":
-		v, err := value()
+		d, err := removeDelta(root, path, w)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
+		}
+		root, err = update(root, path, removeIn)
+		return root, size + d, err
+	case "replace":
+		v, vs, err := value()
+		if err != nil {
+			return nil, 0, err
 		}
 		if len(path) == 0 {
-			return v, nil
+			return v, vs, nil
 		}
-		return update(root, path, func(c any, key string) (any, error) { return replaceIn(c, key, v) })
-	case "test":
-		v, err := value()
+		old, err := get(root, path)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
+		}
+		os, err := w.measure(old)
+		if err != nil {
+			return nil, 0, err
+		}
+		root, err = update(root, path, func(c any, key string) (any, error) { return replaceIn(c, key, v) })
+		return root, size + vs - os, err
+	case "test":
+		v, _, err := value()
+		if err != nil {
+			return nil, 0, err
 		}
 		cur, err := get(root, path)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
+		}
+		if _, err := w.measure(cur); err != nil {
+			return nil, 0, err
 		}
 		if !reflect.DeepEqual(normalize(cur), normalize(v)) {
-			return nil, fmt.Errorf("test failed: value differs")
+			return nil, 0, fmt.Errorf("test failed: value differs")
 		}
-		return root, nil
+		return root, size, nil
 	case "move", "copy":
 		from, err := parsePointer(op.From)
 		if err != nil {
-			return nil, fmt.Errorf("from: %w", err)
+			return nil, 0, fmt.Errorf("from: %w", err)
 		}
 		v, err := get(root, from)
 		if err != nil {
-			return nil, fmt.Errorf("from: %w", err)
+			return nil, 0, fmt.Errorf("from: %w", err)
+		}
+		if op.Op == "move" && op.From == op.Path {
+			return root, size, nil
+		}
+		vs, err := w.measure(v)
+		if err != nil {
+			return nil, 0, err
 		}
 		if op.Op == "move" {
-			if op.From == op.Path {
-				return root, nil
+			if len(from) == 0 || strings.HasPrefix(op.Path, op.From+"/") {
+				return nil, 0, fmt.Errorf("cannot move a value into itself")
 			}
-			if strings.HasPrefix(op.Path, op.From+"/") {
-				return nil, fmt.Errorf("cannot move a value into itself")
+			d, err := removeDelta(root, from, w)
+			if err != nil {
+				return nil, 0, err
 			}
 			if root, err = update(root, from, removeIn); err != nil {
-				return nil, fmt.Errorf("from: %w", err)
+				return nil, 0, fmt.Errorf("from: %w", err)
 			}
+			size += d
 		} else {
-			curSize, ok := estimateSize(root, MaxOutputBytes)
-			if !ok {
-				return nil, fmt.Errorf("patched document exceeds %d byte limit", MaxOutputBytes)
-			}
-			budget := MaxOutputBytes - curSize
+			budget := MaxOutputBytes - size
 			v, err = deepCopyBounded(v, &budget)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
+			}
+			if err := w.charge(vs); err != nil {
+				return nil, 0, err
 			}
 		}
-		return add(root, path, v)
+		d, err := addDelta(root, path, vs, size, w)
+		if err != nil {
+			return nil, 0, err
+		}
+		root, err = add(root, path, v)
+		return root, size + d, err
 	case "":
-		return nil, fmt.Errorf("missing op")
+		return nil, 0, fmt.Errorf("missing op")
 	default:
-		return nil, fmt.Errorf("unknown op %q (want add, remove, replace, move, copy or test)", op.Op)
+		return nil, 0, fmt.Errorf("unknown op %q (want add, remove, replace, move, copy or test)", op.Op)
 	}
+}
+
+// work is the remaining MaxWork budget of one Apply call.
+type work struct{ left int }
+
+func (w *work) charge(n int) error {
+	w.left -= n
+	if w.left < 0 {
+		return fmt.Errorf("patch is too expensive: it touches more than %d bytes of the document in total", MaxWork)
+	}
+	return nil
+}
+
+// measure returns estimateSize(v), charging it to the budget.
+func (w *work) measure(v any) (int, error) {
+	if w.left < 0 {
+		return 0, w.charge(0)
+	}
+	n, ok := estimateSize(v, w.left)
+	if !ok {
+		return 0, w.charge(w.left + 1)
+	}
+	return n, w.charge(n)
+}
+
+// addDelta is how much adding a value of estimated size vs at path changes the
+// document's estimated size (cur). Errors other than the work budget are left
+// for add to report.
+func addDelta(root any, path []string, vs, cur int, w *work) (int, error) {
+	if len(path) == 0 {
+		return vs - cur, nil
+	}
+	parent, err := get(root, path[:len(path)-1])
+	if err != nil {
+		return 0, nil
+	}
+	key := path[len(path)-1]
+	switch n := parent.(type) {
+	case map[string]any:
+		if old, ok := n[key]; ok {
+			os, err := w.measure(old)
+			return vs - os, err
+		}
+		return len(key) + 4 + vs, nil
+	case []any:
+		if key != "-" {
+			if idx, err := index(key, len(n), true); err == nil {
+				if err := w.charge(len(n) - idx); err != nil {
+					return 0, err
+				}
+			}
+		}
+		return 1 + vs, nil
+	}
+	return 0, nil
+}
+
+// removeDelta is how much removing the value at path (non-empty) changes the
+// document's estimated size. Errors other than the work budget are left for
+// the removal to report.
+func removeDelta(root any, path []string, w *work) (int, error) {
+	parent, err := get(root, path[:len(path)-1])
+	if err != nil {
+		return 0, nil
+	}
+	key := path[len(path)-1]
+	switch n := parent.(type) {
+	case map[string]any:
+		old, ok := n[key]
+		if !ok {
+			return 0, nil
+		}
+		os, err := w.measure(old)
+		return -(len(key) + 4 + os), err
+	case []any:
+		idx, err := index(key, len(n), false)
+		if err != nil {
+			return 0, nil
+		}
+		os, err := w.measure(n[idx])
+		if err != nil {
+			return 0, err
+		}
+		return -(1 + os), w.charge(len(n) - idx)
+	}
+	return 0, nil
 }
 
 func add(root any, path []string, v any) (any, error) {

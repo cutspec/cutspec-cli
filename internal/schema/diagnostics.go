@@ -472,7 +472,7 @@ var enumValues = map[string][]string{
 	"INVALID_TEXT_POSITION:position":            {"top_left", "top_center", "top_right", "center", "bottom_left", "bottom_center", "bottom_right"},
 	"INVALID_WIDGET_TYPE:type":                  {"progress_bar", "audio_waveform"},
 	"INVALID_WIDGET_POSITION:position":          {"top", "bottom"},
-	"INVALID_TTS_PROVIDER:provider":             {"auto", "fish_audio", "openai_compat"},
+	"INVALID_TTS_PROVIDER:provider":             {"auto", "fish_audio", "openai_compat", "dashscope"},
 	"INVALID_AUDIO_ROLE:role":                   {"voiceover", "bgm"},
 	"INVALID_FIT_DURATION:fit_duration":         {"stretch_audio", "trim", "none"},
 	"INVALID_CAPTION_ENGINE:engine":             {"auto", "ass", "skia"},

@@ -674,6 +674,22 @@ func ValidateTimeline(
 						Message: fmt.Sprintf("Clip #%d avatar requires either prompt or speech", clipNum),
 					})
 				}
+				for _, f := range []struct {
+					name, val string
+					max       int
+				}{
+					{"prompt", clip.Avatar.Prompt, MaxAvatarPromptLen},
+					{"speech", clip.Avatar.Speech, MaxAvatarSpeechLen},
+					{"voice_style", clip.Avatar.VoiceStyle, MaxAvatarVoiceStyleLen},
+				} {
+					if n := utf8.RuneCountInString(f.val); n > f.max {
+						errs = append(errs, ValidationError{
+							Field:   fmt.Sprintf("timeline[%d].avatar.%s", i, f.name),
+							Code:    "AVATAR_TEXT_TOO_LONG",
+							Message: fmt.Sprintf("Clip #%d avatar.%s is %d characters; the limit is %d", clipNum, f.name, n, f.max),
+						})
+					}
+				}
 				if clip.End-clip.Start > 12.0 {
 					errs = append(errs, ValidationError{
 						Field:   fmt.Sprintf("timeline[%d].end", i),
@@ -1200,12 +1216,19 @@ func ValidateTimeline(
 					Message: fmt.Sprintf("audio_overlay #%d tts.text must not be empty", i+1),
 				})
 			}
+			if msg := TTSInputsTooLong(ao.TTS.Text, ao.TTS.Instructions, ao.TTS.ReferenceText); msg != "" {
+				errs = append(errs, ValidationError{
+					Field:   fmt.Sprintf("audio_overlay[%d].tts", i),
+					Code:    "TTS_TEXT_TOO_LONG",
+					Message: fmt.Sprintf("audio_overlay #%d tts: %s", i+1, msg),
+				})
+			}
 			prov := strings.ToLower(strings.TrimSpace(ao.TTS.Provider))
-			if prov != "" && prov != "auto" && prov != "fish_audio" && prov != "openai_compat" {
+			if prov != "" && prov != "auto" && prov != "fish_audio" && prov != "openai_compat" && prov != "dashscope" {
 				errs = append(errs, ValidationError{
 					Field:   fmt.Sprintf("audio_overlay[%d].tts.provider", i),
 					Code:    "INVALID_TTS_PROVIDER",
-					Message: fmt.Sprintf("audio_overlay #%d tts.provider %q must be auto, fish_audio, or openai_compat", i+1, ao.TTS.Provider),
+					Message: fmt.Sprintf("audio_overlay #%d tts.provider %q must be auto, fish_audio, openai_compat, or dashscope", i+1, ao.TTS.Provider),
 				})
 			}
 			if ao.TTS.Speed != 0 && (ao.TTS.Speed < 0.5 || ao.TTS.Speed > 2.0) {
