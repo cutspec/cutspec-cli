@@ -77,7 +77,7 @@ cutspec assets delete <asset_id>
 
 ## 3. MCP Tools
 
-### Remote HTTP MCP (`https://api.cutspec.dev/mcp`, OAuth 2.1 + API Key) — 19 Tools
+### Remote HTTP MCP (`https://api.cutspec.dev/mcp`, OAuth 2.1 + API Key) — 20 Tools
 1. `init_direct_upload` — Initialize a zero-human Direct-to-R2 upload (`filename`, `size_bytes`, `sha256`, `content_type`) for shell-capable agents; returns `instant_hit: true` or a presigned R2 `PUT` URL + ready-to-run `curl_command`.
 2. `complete_direct_upload` — Finalize `init_direct_upload` (`asset_id`, optional `parts`) to verify R2 object and activate `asset://ast_...`.
 3. `create_upload_link` — Mint a 15-minute browser upload URL (`/u/:token`) for web-only users without local shell access.
@@ -85,21 +85,22 @@ cutspec assets delete <asset_id>
 5. `inspect_media` — Probe video/image/audio metadata (`source`). 0 credits.
 6. `detect_silences` — Detect silent spans (`source`, `noise_db`, `min_duration`). 0 credits.
 7. `extract_contact_sheet` — Generate tiled JPEG contact sheet (`source`, `interval_sec`, `columns`, `rows`). 0 credits.
-8. `get_transcript` — Word-level ASR transcript (`source`, optional `language`). 0 credits.
-9. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds), `budget_syllables` and mid-sentence `pauses` (`source`, optional `language`, `target_lang`, `voice_rate`, `translate`, `glossary`). Translate each `source_text` into `text` near its budget (or pass `translate: true` for platform translations already fitted to the budgets), then `render_video` with `timeline.dub`. 0 credits.
-10. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (20 credits / 1,000 UTF-8 bytes).
-11. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
-12. `list_caption_fonts` — The 12 bundled caption fonts for `captions.font` (id, Chinese/English name, scripts, style, best use; all SIL OFL 1.1) and how Chinese falls back to them when a `captions.font_url` font has no Chinese glyphs. 0 credits.
-13. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`). Returns `errors` (block the render, incl. missing/unready/expired `asset://` sources and clips ending past the uploaded media) and `warnings` (render proceeds); each entry has `path` (JSON Pointer) and, when the fix is certain, `suggested_patch` (RFC 6902 ops to apply before validating again).
-14. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
-15. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url`, `contact_sheet_url`, and `quality_report` once done (loudness, black/frozen/silent segments, `warnings`) (`job_id`).
-16. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately; processing already completed is charged and the rest of the reservation refunded atomically (`job_id`).
-17. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
-18. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
-19. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
+8. `precheck_face` — Check whether an image or video has a clear, lip-sync/avatar-suitable face before a paid render (`source`, optional `media_type` `image`|`video`, `samples` 1–12) -> `status` `pass`/`warn`/`block`, `reason`, `warnings`; per-frame `samples` for video. 0 credits.
+9. `get_transcript` — Word-level ASR transcript (`source`, optional `language`). 0 credits.
+10. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds), `budget_syllables` and mid-sentence `pauses` (`source`, optional `language`, `target_lang`, `voice_rate`, `translate`, `glossary`). Translate each `source_text` into `text` near its budget (or pass `translate: true` for platform translations already fitted to the budgets), then `render_video` with `timeline.dub`. 0 credits.
+11. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (20 credits / 1,000 UTF-8 bytes).
+12. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
+13. `list_caption_fonts` — The 12 bundled caption fonts for `captions.font` (id, Chinese/English name, scripts, style, best use; all SIL OFL 1.1) and how Chinese falls back to them when a `captions.font_url` font has no Chinese glyphs. 0 credits.
+14. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`). Returns `errors` (block the render, incl. missing/unready/expired `asset://` sources and clips ending past the uploaded media) and `warnings` (render proceeds); each entry has `path` (JSON Pointer) and, when the fix is certain, `suggested_patch` (RFC 6902 ops to apply before validating again).
+15. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
+16. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url`, `contact_sheet_url`, and `quality_report` once done (loudness, black/frozen/silent segments, `warnings`) (`job_id`).
+17. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately; processing already completed is charged and the rest of the reservation refunded atomically (`job_id`).
+18. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
+19. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
+20. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
 
-### Local stdio MCP (`@cutspec/mcp`) — 16 Tools
-Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `get_transcript`, `plan_dub`, `generate_tts`, `get_timeline_schema`, `list_caption_fonts`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
+### Local stdio MCP (`@cutspec/mcp`) — 17 Tools
+Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `precheck_face`, `get_transcript`, `plan_dub`, `generate_tts`, `get_timeline_schema`, `list_caption_fonts`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
 
 ---
 
@@ -119,6 +120,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | `POST /v1/media/inspect` | Probe media metadata | `{"source": "asset://..."}` |
 | `POST /v1/media/silences` | Detect silent intervals | `{"source", "noise_db": -35, "min_duration": 0.5}` |
 | `POST /v1/media/contact-sheet` | Extract keyframe grid | `{"source", "interval_sec": 2, "columns": 4, "rows": 3}` |
+| `POST /v1/media/precheck-face` | Face suitability check before lip-sync / avatar renders | `{"source", "media_type": "image|video", "samples": 5}` |
 | `POST /v1/media/transcript` | Word-level ASR transcript | `{"source", "language": "en"}` |
 | `POST /v1/media/dub-plan` | Dub plan for video translation: diarized sentences with time windows and syllable budgets | `{"source", "language": "zh", "target_lang": "en", "voice_rate": 4.2, "translate": false, "glossary": {}}` |
 | `POST /v1/media/tts` | Synthesize TTS voiceover -> `asset://...` | `{"text", "provider": "auto|fish_audio|openai_compat", "voice", "model", "speed", "format", "reference_audio"}` |
@@ -146,11 +148,11 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 
 - **Terminal states**: `COMPLETED`, `FAILED` (non-terminal: `QUEUED`, `NORMALIZING_COLOR`, `RUNNING_GPU`, `ENCODING_FINAL`, etc.).
 - **Credit settlement & pricing**:
-  - Perception endpoints (`inspect`, `silences`, `contact-sheet`, `transcript`) cost **0 credits**.
+  - Perception endpoints (`inspect`, `silences`, `contact-sheet`, `precheck-face`, `transcript`) cost **0 credits**.
   - Pure-CPU 1080p render: **1 credit / sec** (4K: 2 credits / sec); Skia pill-box captions: **+1 credit / sec**.
   - **TTS Voiceover** (`POST /v1/media/tts`, `cutspec tts`, MCP `generate_tts`, or inline `audio_overlay[].tts`): **20 credits / 1,000 UTF-8 bytes** (min 1 credit; ~60 credits / 1,000 CJK chars; at most 5,000 characters of text per request).
   - **Modal GPU stages** (additive on top of base render):
-    - AI Auto-Reframe (`crop: "auto_reframe*"`): **+2 credits / sec**
+    - AI Auto-Reframe (`crop: "auto_reframe*"`): **+2 credits / sec** (+1 when the deployment has no GPU endpoint and the CPU worker runs it)
     - AI Background Removal (`background_removal`): **+3 credits / sec**
     - Practical-RIFE Frame Interpolation (`frame_interpolation`): **+4 credits / sec**
     - Lip-Sync (`fast` MuseTalk / `quality` LatentSync / `studio`): **+12 / +20 / +35 credits / sec** (talking segments only when `only_talking_segments: true`)
