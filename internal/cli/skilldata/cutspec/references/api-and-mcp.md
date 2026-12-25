@@ -49,6 +49,7 @@ cutspec silences clip.mp4 --noise-db -35 --min-duration 0.5 --json
 cutspec contact-sheet clip.mp4 --interval 2 --columns 4 --rows 3 -o sheet.jpg --json
 cutspec transcript clip.mp4 --language en --json
 cutspec dub-plan talk.mp4 --language zh --target-lang en [--voice-rate 4.2] [--translate [--glossary terms.json]] > plan.json   # video translation plan (always JSON)
+cutspec localize --target-lang en [--source-lang zh] [--erase-subtitles] [--lip-sync off|fast|quality] [--quality draft|final] [--dry-run] [--wait -o out.mp4] talk.mp4   # one-step localization workflow
 
 # TTS Voiceover Synthesis (Fish Audio s3-pro + OpenAI-compatible /audio/speech) -> asset://...
 cutspec tts "Hello from CutSpec" [--provider auto|fish_audio|openai_compat] [--voice ...] [--speed 1.0] [--ref-audio sample.wav --ref-text "Exact transcript"] [-o voice.mp3] --json
@@ -90,6 +91,7 @@ cutspec assets delete <asset_id>
 8. `precheck_face` — Check whether an image or video has a clear, lip-sync/avatar-suitable face before a paid render (`source`, optional `media_type` `image`|`video`, `samples` 1–12) -> `status` `pass`/`warn`/`block`, `reason`, `warnings`; per-frame `samples` for video. 0 credits.
 9. `get_transcript` — Word-level ASR transcript (`source`, optional `language`). 0 credits.
 10. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds), `budget_syllables` and mid-sentence `pauses` (`source`, optional `language`, `target_lang`, `voice_rate`, `translate`, `glossary`). Translate each `source_text` into `text` near its budget (or pass `translate: true` for platform translations already fitted to the budgets), then `render_video` with `timeline.dub`. 0 credits. Speakers are identified from the picture and the voices (any number of people): pass `dub_speakers` unchanged as `dub.speakers`, use the portraits image to tell who each id is, and confirm the lines in `speaker_checks` with the user, correcting `speaker` where it is wrong.
+11. `localize_video` — One-step video localization workflow (`source`, `target_lang`, optional `source_lang`, `erase_subtitles`, `subtitle_band`, `lip_sync`, `captions`, `caption_preset`, `caption_font`, `keep_background`, `glossary`, `quality`, `dry_run`, `idempotency_key`, `webhook_url`): runs `plan_dub` with managed translation, compiles a standard `TimelineSpec`, and validates/estimates (`dry_run: true`) or submits a render job. Follow up with `revise_render` on `/dub/segments/<i>/text` to tweak individual lines while reusing cached speech and GPU stages.
 11. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (20 credits / 1,000 UTF-8 bytes).
 12. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
 13. `list_caption_fonts` — The 12 bundled caption fonts for `captions.font` (id, Chinese/English name, scripts, style, best use; all SIL OFL 1.1) and how Chinese falls back to them when a `captions.font_url` font has no Chinese glyphs. 0 credits.
@@ -102,7 +104,7 @@ cutspec assets delete <asset_id>
 20. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
 
 ### Local stdio MCP (`@cutspec/mcp`) — 17 Tools
-Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe`; a local file is uploaded only with `remote: true`), `detect_silences`, `extract_contact_sheet`, `precheck_face`, `get_transcript`, `plan_dub`, `generate_tts`, `get_timeline_schema`, `list_caption_fonts`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
+Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe`; a local file is uploaded only with `remote: true`), `detect_silences`, `extract_contact_sheet`, `precheck_face`, `get_transcript`, `plan_dub`, `localize_video`, `generate_tts`, `get_timeline_schema`, `list_caption_fonts`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
 
 ---
 
@@ -125,6 +127,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | `POST /v1/media/precheck-face` | Face suitability check before lip-sync / avatar renders | `{"source", "media_type": "image|video", "samples": 5}` |
 | `POST /v1/media/transcript` | Word-level ASR transcript | `{"source", "language": "en"}` |
 | `POST /v1/media/dub-plan` | Dub plan for video translation: diarized sentences with time windows and syllable budgets | `{"source", "language": "zh", "target_lang": "en", "voice_rate": 4.2, "translate": false, "glossary": {}}` |
+| `POST /v1/workflows/localize` | One-step video localization workflow (plan + translate + dub + captions + optional subtitle erase & lip-sync) | `{"source", "target_lang": "en", "erase_subtitles": false, "lip_sync": "off", "quality": "draft", "dry_run": false}` |
 | `POST /v1/media/tts` | Synthesize TTS voiceover -> `asset://...` | `{"text", "provider": "auto|fish_audio|openai_compat", "voice", "model", "speed", "format", "reference_audio"}` |
 | `POST /v1/renders/validate` | Dry-run validate + estimate | Raw Timeline JSON body; returns `valid`, `estimated_credits`, itemized `credits_breakdown`, `has_gpu_stage`, `errors` and `warnings` (each with `path` and, when certain, `suggested_patch`); checks `asset://` sources against the uploaded media |
 | `POST /v1/renders` | Submit async render (`202`) | Raw Timeline JSON body + `Idempotency-Key` header; returns `remaining_credits` & optional `low_balance_warning` |

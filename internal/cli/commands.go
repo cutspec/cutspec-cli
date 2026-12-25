@@ -53,6 +53,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = cmdTranscript(ctx, rest, stdout, stderr)
 	case "dub-plan":
 		err = cmdDubPlan(ctx, rest, stdout, stderr)
+	case "localize":
+		err = cmdLocalize(ctx, rest, stdout, stderr)
 	case "tts":
 		err = cmdTTS(ctx, rest, stdin, stdout, stderr)
 	case "schema":
@@ -106,6 +108,7 @@ Commands:
   contact-sheet   Extract tiled JPEG contact sheet (0 credits)
   transcript      Transcribe speech with word-level timestamps (0 credits)
   dub-plan        Plan a video translation dub: timed sentences + syllable budgets (0 credits)
+  localize        One-step video localization: translate, dub, captions, optional subtitle erase & lip-sync
   tts             Synthesize speech audio (Fish Audio / OpenAI-compatible) -> asset://...
   schema          Print canonical Timeline JSON Schema
   fonts           List bundled caption fonts for captions.font (--json for machine output)
@@ -985,6 +988,130 @@ func cmdRender(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}, true)
 	if err != nil {
 		return err
+	}
+
+	var submitResp struct {
+		JobID           string `json:"job_id"`
+		Status          string `json:"status"`
+		ReservedCredits int    `json:"reserved_credits"`
+	}
+	_ = json.Unmarshal(raw, &submitResp)
+
+	shouldWait := *wait || *outPath != "" || *thumbPath != ""
+	if !shouldWait {
+		if *asJSON {
+			return writePrettyJSON(stdout, raw)
+		}
+		fmt.Fprintf(stdout, "job_id: %s  status: %s  reserved_credits: %d\n", submitResp.JobID, submitResp.Status, submitResp.ReservedCredits)
+		return nil
+	}
+
+	return pollAndDownload(ctx, client, submitResp.JobID, *pollInterval, *outPath, *thumbPath, *asJSON, stdout, stderr)
+}
+
+// --- localize ---
+
+func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("localize", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	targetLang := fs.String("target-lang", "", "Target language code (required, e.g. en, es, ja, fr, zh)")
+	sourceLang := fs.String("source-lang", "", "Optional source spoken-language hint (e.g. zh)")
+	eraseSubs := fs.Bool("erase-subtitles", false, "Remove burned-in source subtitles before dubbing (GPU)")
+	subBand := fs.String("subtitle-band", "lower", "Subtitle detection region when --erase-subtitles is set (lower|upper|full)")
+	lipSync := fs.String("lip-sync", "off", "Lip-sync mode: off, fast, or quality")
+	noCaptions := fs.Bool("no-captions", false, "Disable target-language captions")
+	captionPreset := fs.String("caption-preset", "clean", "Caption style preset (default clean)")
+	captionFont := fs.String("caption-font", "", "Optional bundled font id")
+	noKeepBg := fs.Bool("no-keep-background", false, "Do not separate/preserve original background music")
+	glossaryFile := fs.String("glossary", "", "Optional JSON file mapping source terms to fixed translations")
+	quality := fs.String("quality", "final", "Render quality: final or draft")
+	dryRun := fs.Bool("dry-run", false, "Plan and estimate credits without submitting a render")
+	wait := fs.Bool("wait", false, "Poll until render completes or fails")
+	outPath := fs.String("o", "", "Download finished video to local file (implies --wait)")
+	thumbPath := fs.String("thumb", "", "Download thumbnail JPEG to local file (implies --wait)")
+	idemKey := fs.String("idempotency-key", "", "Custom Idempotency-Key (auto-generated UUID if omitted)")
+	pollInterval := fs.Duration("poll-interval", 2*time.Second, "Polling interval when --wait is enabled")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	apiURL := fs.String("api-url", "", "Override API base URL")
+	apiKey := fs.String("api-key", "", "Override API key")
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 || strings.TrimSpace(*targetLang) == "" {
+		return errors.New("usage: cutspec localize --target-lang <lang> [--source-lang zh] [--erase-subtitles] [--lip-sync off|fast|quality] [--quality draft|final] [--dry-run] [--wait] [-o out.mp4] <source>")
+	}
+	var glossary map[string]string
+	if strings.TrimSpace(*glossaryFile) != "" {
+		b, err := os.ReadFile(strings.TrimSpace(*glossaryFile))
+		if err != nil {
+			return fmt.Errorf("read glossary file: %w", err)
+		}
+		if err := json.Unmarshal(b, &glossary); err != nil {
+			return fmt.Errorf("parse glossary JSON: %w", err)
+		}
+	}
+
+	client, err := newClientFromFlags(*apiURL, *apiKey)
+	if err != nil {
+		return err
+	}
+	// Planning + translation of a long video can take several minutes.
+	client.HTTPClient.Timeout = 11 * time.Minute
+
+	sourceURI, uploaded, err := resolveSource(ctx, client, pos[0], stderr, *asJSON)
+	if err != nil {
+		return err
+	}
+
+	captionsOn := !*noCaptions
+	keepBg := !*noKeepBg
+	body := map[string]any{
+		"source":          sourceURI,
+		"target_lang":     strings.TrimSpace(*targetLang),
+		"erase_subtitles": *eraseSubs,
+		"lip_sync":        strings.TrimSpace(*lipSync),
+		"captions":        captionsOn,
+		"keep_background": keepBg,
+		"quality":         strings.TrimSpace(*quality),
+		"dry_run":         *dryRun,
+	}
+	if v := strings.TrimSpace(*sourceLang); v != "" {
+		body["source_lang"] = v
+	}
+	if *eraseSubs && strings.TrimSpace(*subBand) != "" {
+		body["subtitle_band"] = strings.TrimSpace(*subBand)
+	}
+	if captionsOn {
+		if v := strings.TrimSpace(*captionPreset); v != "" {
+			body["caption_preset"] = v
+		}
+		if v := strings.TrimSpace(*captionFont); v != "" {
+			body["caption_font"] = v
+		}
+	}
+	if len(glossary) > 0 {
+		body["glossary"] = glossary
+	}
+
+	var headers map[string]string
+	if !*dryRun {
+		key := strings.TrimSpace(*idemKey)
+		if key == "" {
+			key = "cli-" + uuid.NewString()
+		}
+		headers = map[string]string{"Idempotency-Key": key}
+	}
+
+	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/workflows/localize", body, headers, true)
+	if err != nil {
+		return err
+	}
+	if uploaded {
+		raw = injectJSONField(raw, "asset_uri", sourceURI)
+	}
+	if *dryRun {
+		return writePrettyJSON(stdout, raw)
 	}
 
 	var submitResp struct {
