@@ -32,15 +32,17 @@
 Single static Go binary (`cmd/cutspec`, build via `make build-cli` -> `bin/cutspec`). All commands support `--json` for machine-readable output and accept flags before or after positional arguments.
 
 ```bash
-# Auth (or set CUTSPEC_API_KEY env var)
-cutspec auth set-key cs_live_... [--api-url https://api.cutspec.dev]
+# Auth (or set CUTSPEC_API_KEY env var). Never put the key in the command line:
+# it stays in the shell history and shows in the process list.
+cutspec auth set-key [--api-url https://api.cutspec.dev]   # the user types the key when asked
+cutspec auth set-key - < key.txt                           # or read it from stdin
 cutspec auth status [--verify] [--json]
 
 # Upload & Assets (SHA-256 instant dedupe + Direct-to-R2 multipart)
 cutspec upload clip.mp4 bgm.mp3 --json
 cutspec assets --limit 20 --json
 
-# 0-Credit Perception (inspect uses local ffprobe by default; pass --remote to force cloud probe)
+# 0-Credit Perception (inspect uses local ffprobe and uploads a local file only with --remote)
 # silences/contact-sheet/transcript (and inspect --remote) inject asset_uri when auto-uploading local files
 cutspec inspect clip.mp4 [--remote] --json
 cutspec silences clip.mp4 --noise-db -35 --min-duration 0.5 --json
@@ -87,20 +89,20 @@ cutspec assets delete <asset_id>
 7. `extract_contact_sheet` — Generate tiled JPEG contact sheet (`source`, `interval_sec`, `columns`, `rows`). 0 credits.
 8. `precheck_face` — Check whether an image or video has a clear, lip-sync/avatar-suitable face before a paid render (`source`, optional `media_type` `image`|`video`, `samples` 1–12) -> `status` `pass`/`warn`/`block`, `reason`, `warnings`; per-frame `samples` for video. 0 credits.
 9. `get_transcript` — Word-level ASR transcript (`source`, optional `language`). 0 credits.
-10. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds), `budget_syllables` and mid-sentence `pauses` (`source`, optional `language`, `target_lang`, `voice_rate`, `translate`, `glossary`). Translate each `source_text` into `text` near its budget (or pass `translate: true` for platform translations already fitted to the budgets), then `render_video` with `timeline.dub`. 0 credits.
+10. `plan_dub` — Video translation step 1: diarized transcript split into dub segments with `start`/`end`/`slot_end` (source seconds), `budget_syllables` and mid-sentence `pauses` (`source`, optional `language`, `target_lang`, `voice_rate`, `translate`, `glossary`). Translate each `source_text` into `text` near its budget (or pass `translate: true` for platform translations already fitted to the budgets), then `render_video` with `timeline.dub`. 0 credits. Speakers are identified from the picture and the voices (any number of people): pass `dub_speakers` unchanged as `dub.speakers`, use the portraits image to tell who each id is, and confirm the lines in `speaker_checks` with the user, correcting `speaker` where it is wrong.
 11. `generate_tts` — Synthesize speech via Fish Audio `s3-pro` (supports zero-shot voice cloning from audio or MP4) or OpenAI-compatible TTS (`text`, optional `provider`, `voice`, `model`, `speed`, `format`, `reference_audio`) -> returns `asset_uri`, `duration_sec`, `credits_used` (20 credits / 1,000 UTF-8 bytes).
 12. `get_timeline_schema` — Fetch canonical `timeline.schema.json` (supports optional `section` and `enums_only` to save tokens).
 13. `list_caption_fonts` — The 12 bundled caption fonts for `captions.font` (id, Chinese/English name, scripts, style, best use; all SIL OFL 1.1) and how Chinese falls back to them when a `captions.font_url` font has no Chinese glyphs. 0 credits.
 14. `validate_timeline` — Dry-run validate Timeline JSON and estimate credits without charging (`timeline_json`). Returns `errors` (block the render, incl. missing/unready/expired `asset://` sources and clips ending past the uploaded media) and `warnings` (render proceeds); each entry has `path` (JSON Pointer) and, when the fix is certain, `suggested_patch` (RFC 6902 ops to apply before validating again).
 15. `render_video` — Submit render job (`timeline_json`, optional `idempotency_key`).
 16. `get_render_status` — Poll job status, progress, `actual_credits`, `cache_savings` (credits not charged because unchanged stages were reused), `parent_job_id`, `output_url`, `thumbnail_url`, `contact_sheet_url`, and `quality_report` once done (loudness, black/frozen/silent segments, `warnings`) (`job_id`).
-17. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately; processing already completed is charged and the rest of the reservation refunded atomically (`job_id`).
+17. `cancel_render` — Cancel an active (`QUEUED` or running) render job immediately; processing already completed and the running time of the current GPU stage or encode are charged and the rest of the reservation refunded atomically (`job_id`).
 18. `retry_render` — Re-submit a `FAILED` render job using its original Timeline JSON payload (`job_id`, optional `refresh`).
 19. `revise_render` — Create a new render from an earlier job's timeline plus a JSON Patch of only the changes (`job_id`, `patch`, optional `dry_run`, `refresh`, `idempotency_key`). Use for every iteration after the first render.
 20. `delete_asset` — Immediately delete a workspace-owned media asset from Cloudflare R2 and mark it `EXPIRED` (`asset_id` or `asset://...`).
 
 ### Local stdio MCP (`@cutspec/mcp`) — 17 Tools
-Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe` by default; pass `remote: true` for cloud probe), `detect_silences`, `extract_contact_sheet`, `precheck_face`, `get_transcript`, `plan_dub`, `generate_tts`, `get_timeline_schema`, `list_caption_fonts`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
+Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload_local_media` (computes SHA-256 locally, checks instant dedupe, uploads directly to R2) and provides `inspect_media` (zero-upload local `ffprobe`; a local file is uploaded only with `remote: true`), `detect_silences`, `extract_contact_sheet`, `precheck_face`, `get_transcript`, `plan_dub`, `generate_tts`, `get_timeline_schema`, `list_caption_fonts`, `validate_timeline`, `render_video`, `get_render_status`, `cancel_render`, `retry_render`, `revise_render`, `delete_asset` (injecting `asset_uri` whenever a local file is auto-uploaded).
 
 ---
 
@@ -128,7 +130,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 | `POST /v1/renders` | Submit async render (`202`) | Raw Timeline JSON body + `Idempotency-Key` header; returns `remaining_credits` & optional `low_balance_warning` |
 | `GET /v1/renders` | List recent render jobs | Workspace-scoped |
 | `GET /v1/renders/{id}` | Poll render status & URLs | Returns `status`, `progress`, `stages`, `output_url`, `thumbnail_url`, `contact_sheet_url`, `quality_report`, `actual_credits`, `credits_breakdown`, `cache_savings`, `parent_job_id` |
-| `POST /v1/renders/{id}/cancel` | Cancel active render job | Charges completed processing, refunds the rest atomically & releases concurrency slot |
+| `POST /v1/renders/{id}/cancel` | Cancel active render job | Charges completed processing and the current stage's running time, refunds the rest atomically & releases concurrency slot |
 | `POST /v1/renders/{id}/retry` | Retry failed render job | Re-submits original payload (`202 Accepted` with new `job_id`); optional body `{"refresh": true}` |
 | `POST /v1/renders/{id}/revise` | Re-render with only the changes | `{"patch": [RFC 6902 ops], "dry_run": false, "refresh": false}` + optional `Idempotency-Key`; `202` new job with `parent_job_id`, `200` dry run (`timeline`, `valid`, `estimated_credits`), `422 invalid_patch` (`details[0].index` = failing op) |
 
@@ -159,7 +161,7 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
     - Single-Image Digital Human (`timeline[].avatar`, MiniMax-H3 Ref2VA): **+25 credits / sec**
   - Render jobs reserve `estimated_credits` at submit time and settle `actual_credits` on completion.
   - **Render cache**: stages whose inputs are unchanged from an earlier render in the same workspace (TTS, caption transcripts, auto-reframe, background removal, avatar, lip-sync, RIFE) are reused and **not charged**; `cache_savings` on the job lists the credits saved per component. Cached results live 7 days after their last use. `output.cache: "refresh"` (or `refresh: true` on revise/retry) recomputes everything.
-  - **`FAILED` jobs settle automatically**: platform faults refund 100% of reserved credits; failures caused by the spec, and cancels, charge only processing already completed (finished GPU stages, generated GPU clips, dub/TTS speech; plus the base CPU charge if the job hit its time limit). Paid results are cached and reused free on resubmission.
+  - **`FAILED` jobs settle automatically**: platform faults refund 100% of reserved credits; failures caused by the spec, and cancels, charge only processing already completed (finished GPU stages, generated GPU clips, dub/TTS speech; plus the base CPU charge if the job hit its time limit; a cancel also pays for the time the running GPU stage or encode has taken). Paid results are cached and reused free on resubmission.
 - **Idempotency**: Repeating `POST /v1/renders` with the same `Idempotency-Key` within 24h returns `200 OK` with the original `job_id` without re-charging.
 - **Common HTTP errors**:
   - `400 validation_failed` / `invalid_json`: Check `errors[]` (`field`, `code`, `message`) against `GET /v1/schema`.
@@ -173,4 +175,4 @@ Replaces `create_upload_link`/`get_upload_status` with direct local-file `upload
 
 Set `output.webhook_url` to a public `https://` endpoint (SSRF-guarded; private/link-local IPs are blocked):
 - Events: `render.completed`, `render.failed`.
-- Verify header `X-Signature-256: sha256=<hex>`: the HMAC-SHA256 of the raw request body under the workspace's own signing secret (`whsec_…`), shown and rotated in the console under API Keys → Webhook Signing Secret. Compare in constant time and reject mismatches.
+- Verify header `X-Signature-256: sha256=<hex>`: the HMAC-SHA256 of the raw request body under the workspace's own signing secret (`whsec_…`), shown and rotated in the console under API Keys → Webhook Signing Secret (verified email required). Resetting a forgotten password also replaces the secret, so update the receiver afterwards. Compare in constant time and reject mismatches.

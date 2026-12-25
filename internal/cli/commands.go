@@ -38,7 +38,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintf(stdout, "cutspec %s\n", Version)
 		return 0
 	case "auth":
-		err = cmdAuth(ctx, rest, stdout, stderr)
+		err = cmdAuth(ctx, rest, stdin, stdout, stderr)
 	case "upload":
 		err = cmdUpload(ctx, rest, stdout, stderr)
 	case "assets":
@@ -221,10 +221,11 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 
 // --- auth ---
 
-func cmdAuth(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func cmdAuth(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(stdout, `Usage:
-  cutspec auth set-key <cs_live_...> [--api-url https://api.cutspec.dev]
+  cutspec auth set-key [--api-url https://api.cutspec.dev]   # asks for the key
+  cutspec auth set-key - < key.txt                           # reads the key from stdin
   cutspec auth status [--verify] [--json]
   cutspec auth logout
 `)
@@ -239,11 +240,15 @@ func cmdAuth(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		if err != nil {
 			return err
 		}
-		if len(pos) < 1 {
-			return errors.New("usage: cutspec auth set-key <cs_live_...>")
+		var key string
+		if len(pos) > 0 && pos[0] != "-" {
+			key = strings.TrimSpace(pos[0])
+			fmt.Fprintln(stderr, "note: a key in the command line stays in the shell history; run `cutspec auth set-key` without it to be asked for the key")
+		} else if key, err = readAPIKey(ctx, strings.Join(pos, " "), stdin, stderr); err != nil {
+			return err
 		}
 		cfg, _ := LoadConfig()
-		cfg.APIKey = strings.TrimSpace(pos[0])
+		cfg.APIKey = key
 		if strings.TrimSpace(*apiURL) != "" {
 			cfg.APIURL = strings.TrimSpace(*apiURL)
 		}
@@ -430,19 +435,14 @@ func cmdInspect(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return errors.New("usage: cutspec inspect [--remote] [--json] <source>")
 	}
 
-	// Prefer zero-upload local ffprobe for local files unless --remote is explicitly requested.
+	// A local file is uploaded only with --remote.
 	if !*remote && isLocalFile(pos[0]) {
-		info, perr := localFFProbe(ctx, pos[0])
-		if perr == nil {
-			b, _ := json.Marshal(info)
-			return writePrettyJSON(stdout, b)
+		info, err := localFFProbe(ctx, strings.TrimSpace(pos[0]))
+		if err != nil {
+			return err
 		}
-		if !errors.Is(perr, errNoLocalFFProbe) {
-			return perr
-		}
-		if !*asJSON {
-			fmt.Fprintln(stderr, "local ffprobe not found; falling back to remote inspect...")
-		}
+		b, _ := json.Marshal(info)
+		return writePrettyJSON(stdout, b)
 	}
 
 	client, err := newClientFromFlags(*apiURL, *apiKey)
@@ -800,7 +800,7 @@ func cmdSchema(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		}
 	}
 	if *enumsOnly {
-		enums, err := extractSchemaEnums(raw)
+		enums, err := schema.ExtractSchemaEnums(raw)
 		if err != nil {
 			return err
 		}
@@ -809,7 +809,7 @@ func cmdSchema(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return nil
 	}
 	if strings.TrimSpace(*section) != "" {
-		sec, err := extractSchemaSection(raw, *section)
+		sec, err := schema.ExtractSchemaSection(raw, *section, "available top-level sections")
 		if err != nil {
 			return err
 		}

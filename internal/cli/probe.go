@@ -9,11 +9,14 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/cutspec/cutspec-cli/internal/schema"
 )
 
-var errNoLocalFFProbe = errors.New("local ffprobe not found in PATH")
+var errNoLocalFFProbe = errors.New("local ffprobe not found in PATH: install FFmpeg, or pass --remote to upload the file and inspect it on the server")
 
 // LocalMediaInfo mirrors the JSON shape of POST /v1/media/inspect for zero-upload local inspection.
 type LocalMediaInfo struct {
@@ -41,12 +44,19 @@ func localFFProbe(ctx context.Context, path string) (*LocalMediaInfo, error) {
 	if err != nil {
 		return nil, errNoLocalFFProbe
 	}
+	// An absolute path and the whitelist: ffprobe would read a file name such
+	// as "tcp:host" as a URL, and one that starts with "-" as an option.
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, bin,
-		"-v", "quiet",
+		"-v", "error",
+		"-protocol_whitelist", "file",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
-		path,
+		"-i", abs,
 	)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
@@ -181,89 +191,6 @@ func injectJSONField(raw []byte, key string, val any) []byte {
 	return out
 }
 
-// extractSchemaEnums walks a JSON Schema tree and collects all fields with "enum" constraints.
-func extractSchemaEnums(schemaBytes []byte) (map[string]any, error) {
-	var root map[string]any
-	if err := json.Unmarshal(schemaBytes, &root); err != nil {
-		return nil, err
-	}
-	enums := map[string]any{}
-	var walk func(node any, path string)
-	walk = func(node any, path string) {
-		m, ok := node.(map[string]any)
-		if !ok {
-			return
-		}
-		if e, ok := m["enum"]; ok && path != "" {
-			enums[path] = e
-		}
-		if props, ok := m["properties"].(map[string]any); ok {
-			for k, v := range props {
-				next := k
-				if path != "" {
-					next = path + "." + k
-				}
-				walk(v, next)
-			}
-		}
-		if items, ok := m["items"]; ok {
-			walk(items, path+"[]")
-		}
-		if defs, ok := m["$defs"].(map[string]any); ok {
-			for k, v := range defs {
-				walk(v, "$defs."+k)
-			}
-		}
-		if defs, ok := m["definitions"].(map[string]any); ok {
-			for k, v := range defs {
-				walk(v, "definitions."+k)
-			}
-		}
-		for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
-			if arr, ok := m[comb].([]any); ok {
-				for _, item := range arr {
-					walk(item, path)
-				}
-			}
-		}
-	}
-	walk(root, "")
-	return enums, nil
-}
-
-// extractSchemaSection returns a top-level property or $def matching section (case-insensitive).
-func extractSchemaSection(schemaBytes []byte, section string) ([]byte, error) {
-	var root map[string]any
-	if err := json.Unmarshal(schemaBytes, &root); err != nil {
-		return nil, err
-	}
-	target := strings.ToLower(strings.TrimSpace(section))
-	if props, ok := root["properties"].(map[string]any); ok {
-		for k, v := range props {
-			if strings.ToLower(k) == target {
-				return json.MarshalIndent(map[string]any{k: v}, "", "  ")
-			}
-		}
-	}
-	for _, defKey := range []string{"$defs", "definitions"} {
-		if defs, ok := root[defKey].(map[string]any); ok {
-			for k, v := range defs {
-				if strings.ToLower(k) == target {
-					return json.MarshalIndent(map[string]any{k: v}, "", "  ")
-				}
-			}
-		}
-	}
-	// List available top-level properties to help the user/agent self-correct.
-	var available []string
-	if props, ok := root["properties"].(map[string]any); ok {
-		for k := range props {
-			available = append(available, k)
-		}
-	}
-	return nil, fmt.Errorf("schema section %q not found (available top-level sections: %s)", section, strings.Join(available, ", "))
-}
-
 // enrichParseError appends allowed enum values from the embedded JSON Schema when
 // a JSON type mismatch occurs on an enum-constrained field (e.g. fit_duration).
 func enrichParseError(parseErr error, schemaBytes []byte) string {
@@ -275,7 +202,7 @@ func enrichParseError(parseErr error, schemaBytes []byte) string {
 	if !errors.As(parseErr, &typeErr) || typeErr.Field == "" {
 		return msg
 	}
-	enums, err := extractSchemaEnums(schemaBytes)
+	enums, err := schema.ExtractSchemaEnums(schemaBytes)
 	if err != nil {
 		return msg
 	}

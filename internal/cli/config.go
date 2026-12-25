@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +58,8 @@ func LoadConfig() (Config, error) {
 	return cfg, nil
 }
 
-// SaveConfig writes the CLI config file with owner-only permissions (0600).
+// SaveConfig writes the CLI config file with owner-only permissions (0600),
+// also when a file with other permissions is already there.
 func SaveConfig(cfg Config) error {
 	p, err := ConfigPath()
 	if err != nil {
@@ -75,7 +77,14 @@ func SaveConfig(cfg Config) error {
 		return err
 	}
 	data = append(data, '\n')
-	return os.WriteFile(p, data, 0o600)
+	// Keep a config file that the user links from elsewhere.
+	if target, err := filepath.EvalSymlinks(p); err == nil {
+		p = target
+	}
+	return replaceFileAt(p, 0o600, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 }
 
 // ClearConfig removes the persisted CLI config file.

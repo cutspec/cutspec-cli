@@ -177,6 +177,9 @@ func suggestField(unknown string, allowed []string) string {
 		}
 	}
 
+	if len(lower) > maxSuggestLen {
+		return ""
+	}
 	best := ""
 	bestDist := 4
 	for _, cand := range allowed {

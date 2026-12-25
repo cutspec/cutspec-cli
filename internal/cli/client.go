@@ -54,7 +54,7 @@ func NewClient(baseURL, apiKey string) *Client {
 
 func (c *Client) requireKey() error {
 	if c.APIKey == "" {
-		return errors.New("API key is required: set CUTSPEC_API_KEY or run `cutspec auth set-key <cs_live_...>`")
+		return errors.New("API key is required: set CUTSPEC_API_KEY or run `cutspec auth set-key`")
 	}
 	return nil
 }
@@ -271,23 +271,13 @@ func (c *Client) DownloadFile(ctx context.Context, rawURL, destPath string) (int
 			return 0, err
 		}
 	}
-	tmp := destPath + ".part"
-	out, err := os.Create(tmp)
+	var n int64
+	err = replaceFileAt(destPath, 0o666, func(w io.Writer) error {
+		var err error
+		n, err = io.Copy(w, resp.Body)
+		return err
+	})
 	if err != nil {
-		return 0, err
-	}
-	n, copyErr := io.Copy(out, resp.Body)
-	closeErr := out.Close()
-	if copyErr != nil {
-		_ = os.Remove(tmp)
-		return 0, copyErr
-	}
-	if closeErr != nil {
-		_ = os.Remove(tmp)
-		return 0, closeErr
-	}
-	if err := os.Rename(tmp, destPath); err != nil {
-		_ = os.Remove(tmp)
 		return 0, err
 	}
 	return n, nil

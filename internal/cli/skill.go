@@ -75,6 +75,8 @@ func cmdSkillAdd(args []string, stdout, stderr io.Writer) error {
 		Target string `json:"target"`
 		Path   string `json:"path"`
 		Files  int    `json:"files"`
+		// See extractEmbeddedSkill.
+		base string
 	}
 
 	var dests []dest
@@ -83,14 +85,20 @@ func cmdSkillAdd(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		dests = append(dests, dest{Target: "custom", Path: abs})
+		d := dest{Target: "custom", Path: abs}
+		if filepath.IsLocal(strings.TrimSpace(*customDir)) {
+			if d.base, err = os.Getwd(); err != nil {
+				return err
+			}
+		}
+		dests = append(dests, d)
 	} else {
 		resolved, err := resolveSkillDestinations(strings.ToLower(strings.TrimSpace(*target)))
 		if err != nil {
 			return err
 		}
 		for _, r := range resolved {
-			dests = append(dests, dest{Target: r.name, Path: r.path})
+			dests = append(dests, dest{Target: r.name, Path: r.path, base: r.base})
 		}
 	}
 
@@ -98,7 +106,7 @@ func cmdSkillAdd(args []string, stdout, stderr io.Writer) error {
 	// is configured for (CUTSPEC_API_URL / auth set-key --api-url).
 	cfg, _ := LoadConfig()
 	for i := range dests {
-		n, err := extractEmbeddedSkill(dests[i].Path, cfg.APIURL)
+		n, err := extractEmbeddedSkill(dests[i].base, dests[i].Path, cfg.APIURL)
 		if err != nil {
 			return fmt.Errorf("install to %s: %w", dests[i].Path, err)
 		}
@@ -185,6 +193,7 @@ func cmdSkillList(args []string, stdout, stderr io.Writer) error {
 type resolvedDest struct {
 	name string
 	path string
+	base string // see extractEmbeddedSkill
 }
 
 func resolveSkillDestinations(target string) ([]resolvedDest, error) {
@@ -192,7 +201,6 @@ func resolveSkillDestinations(target string) ([]resolvedDest, error) {
 	if err != nil {
 		return nil, err
 	}
-	cwd, _ := os.Getwd()
 
 	if target == "all" {
 		var out []resolvedDest
@@ -224,7 +232,11 @@ func resolveSkillDestinations(target string) ([]resolvedDest, error) {
 	for _, t := range knownSkillTargets {
 		if t.Name == target {
 			if t.IsProject {
-				return []resolvedDest{{name: t.Name, path: filepath.Join(cwd, t.InstallPath)}}, nil
+				cwd, err := os.Getwd()
+				if err != nil {
+					return nil, err
+				}
+				return []resolvedDest{{name: t.Name, path: filepath.Join(cwd, t.InstallPath), base: cwd}}, nil
 			}
 			return []resolvedDest{{name: t.Name, path: filepath.Join(home, t.InstallPath)}}, nil
 		}
@@ -232,23 +244,42 @@ func resolveSkillDestinations(target string) ([]resolvedDest, error) {
 	return nil, errors.New("unknown target: " + target + " (valid: auto, claude, cursor, codex, openclaw, antigravity, agents, project, all)")
 }
 
-func extractEmbeddedSkill(destDir, apiURL string) (int, error) {
+// extractEmbeddedSkill installs the Skill in destDir. With a base, a parent
+// directory of destDir, nothing is written outside base: a cloned repository
+// can contain symlinks that lead elsewhere.
+func extractEmbeddedSkill(base, destDir, apiURL string) (int, error) {
 	rewrite := skillAPIRewriter(apiURL)
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	if base == "" {
+		if err := os.MkdirAll(destDir, 0o755); err != nil {
+			return 0, err
+		}
+		base = destDir
+	}
+	sub, err := filepath.Rel(base, destDir)
+	if err != nil {
 		return 0, err
 	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+
 	count := 0
-	err := fs.WalkDir(embeddedSkillFS, "skilldata/cutspec", func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(embeddedSkillFS, "skilldata/cutspec", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if p == "skilldata/cutspec" {
-			return nil
+		rel, err := filepath.Rel("skilldata/cutspec", filepath.FromSlash(p))
+		if err != nil {
+			return err
 		}
-		rel := strings.TrimPrefix(p, "skilldata/cutspec/")
-		targetPath := filepath.Join(destDir, filepath.FromSlash(rel))
+		targetPath := filepath.Join(sub, rel)
 		if d.IsDir() {
-			return os.MkdirAll(targetPath, 0o755)
+			if targetPath == "." {
+				return nil
+			}
+			return root.MkdirAll(targetPath, 0o755)
 		}
 		data, rerr := embeddedSkillFS.ReadFile(p)
 		if rerr != nil {
@@ -257,10 +288,10 @@ func extractEmbeddedSkill(destDir, apiURL string) (int, error) {
 		if rewrite != nil && strings.HasSuffix(p, ".md") {
 			data = []byte(rewrite.Replace(string(data)))
 		}
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		if err := replaceFile(root, targetPath, 0o644, func(w io.Writer) error {
+			_, err := w.Write(data)
 			return err
-		}
-		if err := os.WriteFile(targetPath, data, 0o644); err != nil {
+		}); err != nil {
 			return err
 		}
 		count++

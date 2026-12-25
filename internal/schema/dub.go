@@ -10,11 +10,14 @@ import (
 const (
 	MaxDubSegments       = 2000
 	MaxDubSegmentTextLen = 1000
+	MaxDubTextLen        = 200000 // all segments; an hour of speech is about 60k characters
 	MaxDubSpeakers       = 16
 	MinDubMaxTempo       = 1.0
 	MaxDubMaxTempo       = 1.3
 	MaxDubMaxStretch     = 1.5
 	MaxDubPauses         = 20
+	MaxDubFaceSpans      = 2000 // per speaker
+	MaxDubFaceReach      = 0.25
 )
 
 // DubClipIndex returns the index of the timeline clip dubbed by spec.Dub, or -1.
@@ -109,19 +112,15 @@ func validateDub(spec *TimelineSpec) []ValidationError {
 		add("dub.target_lang", "INVALID_DUB_TARGET_LANG", "dub.target_lang must be a short language code such as en")
 	}
 
-	n := len(d.Segments)
-	switch {
-	case n == 0:
+	if len(d.Segments) == 0 {
 		add("dub.segments", "EMPTY_DUB_SEGMENTS", "dub.segments is empty; get segments from plan_dub (POST /v1/media/dub-plan) and fill in each text")
-	case n > MaxDubSegments:
-		errs = append(errs, tooMany("dub.segments", n, MaxDubSegments))
+	}
+	if n := utf8.RuneCountInString(DubText(d)); n > MaxDubTextLen {
+		add("dub.segments", "TEXT_TOO_LONG", "dub.segments have %d characters of text in total; at most %d are allowed", n, MaxDubTextLen)
 	}
 	seen := map[string]bool{}
 	prevStart := -1.0
 	for i, s := range d.Segments {
-		if i >= MaxDubSegments {
-			break
-		}
 		f := fmt.Sprintf("dub.segments[%d]", i)
 		id := strings.TrimSpace(s.ID)
 		if id == "" {
@@ -183,8 +182,20 @@ func validateDub(spec *TimelineSpec) []ValidationError {
 			add(f+".id", "DUPLICATE_DUB_SPEAKER", "%s.id %d is listed twice", f, sp.ID)
 		}
 		seenSpk[sp.ID] = true
-		if sp.Voice == nil && sp.Face == nil {
-			add(f, "EMPTY_DUB_SPEAKER", "%s needs a voice or a face", f)
+		if sp.Voice == nil && sp.Face == nil && len(sp.Faces) == 0 && !sp.OffScreen {
+			add(f, "EMPTY_DUB_SPEAKER", "%s needs a voice, faces, a face or off_screen", f)
+		}
+		if sp.OffScreen && (sp.Face != nil || len(sp.Faces) > 0) {
+			add(f+".off_screen", "DUB_OFF_SCREEN_WITH_FACE", "%s is off_screen and has a face: keep one of them", f)
+		}
+		if len(sp.Faces) > MaxDubFaceSpans {
+			errs = append(errs, tooMany(f+".faces", len(sp.Faces), MaxDubFaceSpans))
+		}
+		for j, fs := range sp.Faces {
+			if fs.Start < 0 || fs.End <= fs.Start || fs.X < 0 || fs.X > 1 || fs.Y < 0 || fs.Y > 1 || fs.R < 0 || fs.R > MaxDubFaceReach {
+				add(fmt.Sprintf("%s.faces[%d]", f, j), "INVALID_DUB_FACE", "%s.faces[%d] needs 0 <= start < end (source seconds), x and y between 0 and 1 and r at most %.2f", f, j, MaxDubFaceReach)
+				break
+			}
 		}
 		if sp.Voice != nil {
 			errs = append(errs, validateDubVoice(f+".voice", sp.Voice)...)
@@ -192,14 +203,11 @@ func validateDub(spec *TimelineSpec) []ValidationError {
 		if fc := sp.Face; fc != nil && (fc.X < 0 || fc.X > 1 || fc.Y < 0 || fc.Y > 1) {
 			add(f+".face", "INVALID_DUB_FACE", "%s.face x and y are fractions of the frame between 0 and 1", f)
 		}
-		if sp.Face != nil && clipIdx >= 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(spec.Timeline[clipIdx].Crop)), "auto_reframe") {
+		if (sp.Face != nil || len(sp.Faces) > 0) && clipIdx >= 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(spec.Timeline[clipIdx].Crop)), "auto_reframe") {
 			// Reframing crops the frame before lip-sync, so face points would
 			// no longer match the picture.
-			add(f+".face", "DUB_FACE_WITH_REFRAME", "%s.face cannot be used when the dubbed clip uses auto_reframe crop", f)
+			add(f+".face", "DUB_FACE_WITH_REFRAME", "%s: face and faces cannot be used when the dubbed clip uses auto_reframe crop", f)
 		}
-	}
-	if len(d.Speakers) > MaxDubSpeakers {
-		errs = append(errs, tooMany("dub.speakers", len(d.Speakers), MaxDubSpeakers))
 	}
 
 	if ft := d.Fit; ft != nil {

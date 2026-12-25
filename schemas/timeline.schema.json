@@ -1430,7 +1430,7 @@
         "speakers": {
           "type": "array",
           "maxItems": 16,
-          "description": "Per-speaker settings (by segment speaker id): voice replaces dub.voice for that speaker; face marks where the speaker is in the frame so lip-sync only changes that face when several people are visible",
+          "description": "Per-speaker settings (by segment speaker id): voice replaces dub.voice for that speaker; faces (or a single face point) mark where the speaker is in the frame so lip-sync only changes that face when several people are visible. Pass plan_dub's dub_speakers here unchanged",
           "items": {
             "type": "object",
             "required": [
@@ -1479,7 +1479,7 @@
                   "y"
                 ],
                 "additionalProperties": false,
-                "description": "A point on the speaker's face as fractions of the frame (0-1, from the top-left)",
+                "description": "A point on the speaker's face as fractions of the frame (0-1, from the top-left), for a speaker who stays in one place; ignored when faces is set",
                 "properties": {
                   "x": {
                     "type": "number",
@@ -1492,6 +1492,53 @@
                     "maximum": 1
                   }
                 }
+              },
+              "faces": {
+                "type": "array",
+                "maxItems": 2000,
+                "description": "The speaker's face over time, across shots (from plan_dub's dub_speakers). While a line is spoken outside every span, no mouth is changed",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "start",
+                    "end",
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "start": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "Source-video seconds"
+                    },
+                    "end": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "x": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "y": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "r": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 0.25,
+                      "description": "How far from (x, y) the face may be (default 0.25)"
+                    }
+                  }
+                }
+              },
+              "off_screen": {
+                "type": "boolean",
+                "default": false,
+                "description": "The speaker is never visible (narrator): their lines are dubbed without changing any mouth"
               }
             }
           }

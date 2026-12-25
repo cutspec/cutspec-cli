@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -94,13 +95,31 @@ type DubVoice struct {
 	Model string `json:"model,omitempty"`
 }
 
-// DubSpeaker sets the voice and on-screen face of one speaker.
+// DubSpeaker sets the voice of one speaker and where they are in the frame.
 type DubSpeaker struct {
 	ID    int       `json:"id"`
 	Voice *DubVoice `json:"voice,omitempty"`
 	// Face locates the speaker in the frame when several people are visible:
 	// lip-sync then only changes the face nearest this point during their lines.
 	Face *DubFace `json:"face,omitempty"`
+	// Faces follow the speaker's face over time (plan_dub's dub_speakers).
+	// Outside every span the speaker is not visible and nobody's mouth is
+	// changed for them. Used instead of Face.
+	Faces []DubFaceSpan `json:"faces,omitempty"`
+	// OffScreen marks a speaker who is never seen: their lines are dubbed
+	// without changing any mouth.
+	OffScreen bool `json:"off_screen,omitempty"`
+}
+
+// DubFaceSpan is where a speaker's face is during [Start, End), in source
+// seconds: its center, and how far from there it may be (R, default 0.25), as
+// fractions of the frame.
+type DubFaceSpan struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	R     float64 `json:"r,omitempty"`
 }
 
 // DubFace is a point on a speaker's face, as fractions of the frame (0-1).
@@ -165,6 +184,17 @@ func (o OutputSpec) CacheRefresh() bool {
 // IsDraft reports whether the spec requests low-cost fast draft/preview mode.
 func (o OutputSpec) IsDraft() bool {
 	return strings.EqualFold(strings.TrimSpace(o.Quality), "draft")
+}
+
+// EncodesTwice reports whether the final encode runs two passes: with two_pass,
+// and with target_size_mb, whose bitrate needs them too. GIFs and drafts are
+// always encoded once.
+func (o OutputSpec) EncodesTwice() bool {
+	e := o.Encoding
+	if e == nil || o.IsDraft() || o.Format == "gif" {
+		return false
+	}
+	return e.TwoPass || (e.TargetSizeMB != nil && *e.TargetSizeMB > 0)
 }
 
 // EffectiveDimensions returns the actual pixel width and height used for video,
@@ -476,9 +506,10 @@ type CaptionWord struct {
 }
 
 // ParseTimeline strictly decodes a declarative timeline JSON payload: unknown
-// fields (e.g. a misspelled "audio_overlays") and trailing data are rejected,
-// matching the schema's "additionalProperties": false, so callers get an error
-// instead of a silently ignored setting.
+// fields (e.g. a misspelled "audio_overlays"), field names in the wrong case,
+// repeated fields and trailing data are rejected, matching the schema's
+// "additionalProperties": false, so callers get an error instead of a silently
+// ignored setting, and the stored payload decodes to the same spec.
 func ParseTimeline(raw []byte) (*TimelineSpec, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -489,6 +520,9 @@ func ParseTimeline(raw []byte) (*TimelineSpec, error) {
 	var extra json.RawMessage
 	if err := dec.Decode(&extra); err != io.EOF {
 		return nil, fmt.Errorf("decode timeline json: unexpected data after the top-level object")
+	}
+	if err := checkExactKeys(raw, reflect.TypeFor[TimelineSpec]()); err != nil {
+		return nil, fmt.Errorf("decode timeline json: %w", err)
 	}
 	return &spec, nil
 }

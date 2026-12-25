@@ -128,3 +128,25 @@ func TestApplyRejectsCopyAmplification(t *testing.T) {
 		t.Fatalf("expected copy bomb to abort early (index < 20), got index=%d err=%v", pe.Index, pe)
 	}
 }
+
+func TestApplyBoundsDepth(t *testing.T) {
+	nested := func(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", n) }
+	if _, err := Apply([]byte(`{"a":`+nested(MaxDepth-1)+`}`), []byte(`[]`)); err != nil {
+		t.Fatalf("a document of the maximum depth: %v", err)
+	}
+	if _, err := Apply([]byte(`{"a":`+nested(MaxDepth)+`}`), []byte(`[]`)); err == nil {
+		t.Fatal("a document that is too deep must be refused")
+	}
+	if _, err := Apply([]byte(`{}`), []byte(`[{"op":"add","path":"/a","value":`+nested(MaxDepth)+`}]`)); err == nil {
+		t.Fatal("an added value that is too deep must be refused")
+	}
+
+	// Each step puts 60 more levels inside the last ones.
+	inner := "/a" + strings.Repeat("/0", 59)
+	doc := `{"a":` + strings.Repeat("[", 60) + "1" + strings.Repeat("]", 60) + `}`
+	_, err := Apply([]byte(doc), []byte(`[{"op":"copy","from":"/a","path":"`+inner+`/0"}]`))
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Index != 0 {
+		t.Fatalf("err = %v, want the copy refused", err)
+	}
+}

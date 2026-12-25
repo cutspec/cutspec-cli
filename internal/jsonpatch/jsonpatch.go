@@ -26,6 +26,11 @@ const MaxOutputBytes = 2 << 20 // 2 MiB
 // document would each walk the whole tree (CPU DoS on the shared API).
 const MaxWork = 16 * MaxOutputBytes
 
+// MaxDepth caps how deeply the document may nest. Every walk over it is
+// recursive, and patches could otherwise stack values until those walks need
+// gigabytes of goroutine stack.
+const MaxDepth = 100
+
 // Operation is one RFC 6902 operation.
 type Operation struct {
 	Op    string          `json:"op"`
@@ -75,6 +80,9 @@ func Apply(doc, patch []byte) ([]byte, error) {
 	root, err := decode(doc)
 	if err != nil {
 		return nil, &Error{Index: -1, Message: "document is not valid JSON: " + err.Error()}
+	}
+	if tooDeep(root, MaxDepth) {
+		return nil, &Error{Index: -1, Message: errTooDeep.Error()}
 	}
 	// size tracks estimateSize(root) incrementally: one full walk here, then
 	// each operation adjusts it by the size of what it adds or removes.
@@ -132,7 +140,13 @@ func applyOne(root any, op Operation, size int, w *work) (any, int, error) {
 			return nil, 0, err
 		}
 		n, err := w.measure(v)
-		return v, n, err
+		if err != nil {
+			return nil, 0, err
+		}
+		if tooDeep(v, MaxDepth-len(path)) {
+			return nil, 0, errTooDeep
+		}
+		return v, n, nil
 	}
 	switch op.Op {
 	case "add":
@@ -206,6 +220,9 @@ func applyOne(root any, op Operation, size int, w *work) (any, int, error) {
 		if err != nil {
 			return nil, 0, err
 		}
+		if tooDeep(v, MaxDepth-len(path)) {
+			return nil, 0, errTooDeep
+		}
 		if op.Op == "move" {
 			if len(from) == 0 || strings.HasPrefix(op.Path, op.From+"/") {
 				return nil, 0, fmt.Errorf("cannot move a value into itself")
@@ -239,6 +256,33 @@ func applyOne(root any, op Operation, size int, w *work) (any, int, error) {
 	default:
 		return nil, 0, fmt.Errorf("unknown op %q (want add, remove, replace, move, copy or test)", op.Op)
 	}
+}
+
+var errTooDeep = fmt.Errorf("the document may nest at most %d levels deep", MaxDepth)
+
+// tooDeep reports whether v nests more than max containers.
+func tooDeep(v any, max int) bool {
+	switch n := v.(type) {
+	case map[string]any:
+		if max <= 0 {
+			return true
+		}
+		for _, x := range n {
+			if tooDeep(x, max-1) {
+				return true
+			}
+		}
+	case []any:
+		if max <= 0 {
+			return true
+		}
+		for _, x := range n {
+			if tooDeep(x, max-1) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // work is the remaining MaxWork budget of one Apply call.

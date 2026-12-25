@@ -343,10 +343,11 @@ func (d *diagnoser) fitAvatar(i int) []jsonpatch.Operation {
 	}
 	start := d.spec.Timeline[i].Start
 	end := math.Floor((start+12)*1000) / 1000
-	for end-start > 12 {
-		end -= 0.001
+	if end-start > 12 {
+		end -= 0.001 // float rounding left it just over the limit
 	}
-	if end <= start {
+	// For a very large start, float64 steps are wider than 1 ms and no end fits.
+	if end <= start || end-start > 12 {
 		return nil
 	}
 	return d.set([]string{"timeline", strconv.Itoa(i), "end"}, math.Round(end*1000)/1000)
@@ -362,16 +363,23 @@ func parseResolution(res string) (int, int, bool) {
 	return w, h, err1 == nil && err2 == nil
 }
 
+// maxSuggestLen is the longest name, in bytes, that suggestions are computed
+// for. The edit distance of two names costs the product of their lengths.
+const maxSuggestLen = 256
+
 // nearestValue returns the allowed value closest to cur (case, "-" and " "
 // ignored), or "" when none is close enough or two are equally close.
 func nearestValue(cur string, allowed []string) string {
 	norm := strings.NewReplacer("-", "_", " ", "_")
 	c := norm.Replace(strings.ToLower(strings.TrimSpace(cur)))
-	if c == "" {
+	if c == "" || len(c) > maxSuggestLen {
 		return ""
 	}
 	best, bestDist, tie := "", 4, false
 	for _, a := range allowed {
+		if len(a) > maxSuggestLen {
+			continue
+		}
 		dist := levenshtein(c, norm.Replace(strings.ToLower(a)))
 		switch {
 		case dist < bestDist:
