@@ -1014,7 +1014,8 @@ func cmdRender(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("localize", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	targetLang := fs.String("target-lang", "", "Target language code (required, e.g. en, es, ja, fr, zh)")
+	targetLang := fs.String("target-lang", "", "Target language code (e.g. en, es, ja, fr, zh)")
+	targetLangs := fs.String("target-langs", "", "Comma-separated target language codes for shared-cache batch localization (up to 8, e.g. en,es,fr,ja)")
 	sourceLang := fs.String("source-lang", "", "Optional source spoken-language hint (e.g. zh)")
 	eraseSubs := fs.Bool("erase-subtitles", false, "Remove burned-in source subtitles before dubbing (GPU)")
 	subBand := fs.String("subtitle-band", "lower", "Subtitle detection region when --erase-subtitles is set (lower|upper|full)")
@@ -1023,12 +1024,15 @@ func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	captionPreset := fs.String("caption-preset", "clean", "Caption style preset (default clean)")
 	captionFont := fs.String("caption-font", "", "Optional bundled font id")
 	noKeepBg := fs.Bool("no-keep-background", false, "Do not separate/preserve original background music")
+	glossaryID := fs.String("glossary-id", "", "Optional saved workspace brand glossary ID")
 	glossaryFile := fs.String("glossary", "", "Optional JSON file mapping source terms to fixed translations")
 	quality := fs.String("quality", "final", "Render quality: final or draft")
 	dryRun := fs.Bool("dry-run", false, "Plan and estimate credits without submitting a render")
 	wait := fs.Bool("wait", false, "Poll until render completes or fails")
-	outPath := fs.String("o", "", "Download finished video to local file (implies --wait)")
-	thumbPath := fs.String("thumb", "", "Download thumbnail JPEG to local file (implies --wait)")
+	outPath := fs.String("o", "", "Download finished video to local file (implies --wait; single-language mode)")
+	thumbPath := fs.String("thumb", "", "Download thumbnail JPEG to local file (implies --wait; single-language mode)")
+	srtOut := fs.String("srt-out", "", "Write target-language .srt subtitle file (implies --wait; single-language mode)")
+	biSrtOut := fs.String("bilingual-srt-out", "", "Write bilingual (target over source) .srt file (implies --wait; single-language mode)")
 	idemKey := fs.String("idempotency-key", "", "Custom Idempotency-Key (auto-generated UUID if omitted)")
 	pollInterval := fs.Duration("poll-interval", 2*time.Second, "Polling interval when --wait is enabled")
 	asJSON := fs.Bool("json", false, "Output JSON")
@@ -1038,8 +1042,16 @@ func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	if len(pos) < 1 || strings.TrimSpace(*targetLang) == "" {
-		return errors.New("usage: cutspec localize --target-lang <lang> [--source-lang zh] [--erase-subtitles] [--lip-sync off|fast|quality] [--quality draft|final] [--dry-run] [--wait] [-o out.mp4] <source>")
+	var batchLangs []string
+	if raw := strings.TrimSpace(*targetLangs); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				batchLangs = append(batchLangs, s)
+			}
+		}
+	}
+	if len(pos) < 1 || (strings.TrimSpace(*targetLang) == "" && len(batchLangs) == 0) {
+		return errors.New("usage: cutspec localize (--target-lang <lang> | --target-langs en,es,ja) [--source-lang zh] [--glossary-id <id>] [--erase-subtitles] [--lip-sync off|fast|quality] [--quality draft|final] [--dry-run] [--wait] [-o out.mp4] [--srt-out out.srt] <source>")
 	}
 	var glossary map[string]string
 	if strings.TrimSpace(*glossaryFile) != "" {
@@ -1068,7 +1080,6 @@ func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	keepBg := !*noKeepBg
 	body := map[string]any{
 		"source":          sourceURI,
-		"target_lang":     strings.TrimSpace(*targetLang),
 		"erase_subtitles": *eraseSubs,
 		"lip_sync":        strings.TrimSpace(*lipSync),
 		"captions":        captionsOn,
@@ -1090,6 +1101,9 @@ func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) e
 			body["caption_font"] = v
 		}
 	}
+	if v := strings.TrimSpace(*glossaryID); v != "" {
+		body["glossary_id"] = v
+	}
 	if len(glossary) > 0 {
 		body["glossary"] = glossary
 	}
@@ -1103,6 +1117,46 @@ func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		headers = map[string]string{"Idempotency-Key": key}
 	}
 
+	// Multi-language batch mode
+	if len(batchLangs) > 0 {
+		body["target_langs"] = batchLangs
+		raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/workflows/localize/batch", body, headers, true)
+		if err != nil {
+			return err
+		}
+		if uploaded {
+			raw = injectJSONField(raw, "asset_uri", sourceURI)
+		}
+		if *dryRun || *asJSON {
+			return writePrettyJSON(stdout, raw)
+		}
+		var batchResp struct {
+			BatchID                string `json:"batch_id"`
+			ProjectID              string `json:"project_id"`
+			StudioURL              string `json:"studio_url"`
+			ReservedCreditsTotal   int    `json:"reserved_credits_total"`
+			EstimatedNetCredits    int    `json:"estimated_net_credits"`
+			EstimatedSharedSavings int    `json:"estimated_shared_savings"`
+			Jobs                   []struct {
+				TargetLang      string `json:"target_lang"`
+				JobID           string `json:"job_id"`
+				Status          string `json:"status"`
+				ReservedCredits int    `json:"reserved_credits"`
+			} `json:"jobs"`
+		}
+		_ = json.Unmarshal(raw, &batchResp)
+		fmt.Fprintf(stdout, "batch_id: %s  est_net: %d Cr  shared_savings: %d Cr (reserved: %d Cr)\n",
+			batchResp.BatchID, batchResp.EstimatedNetCredits, batchResp.EstimatedSharedSavings, batchResp.ReservedCreditsTotal)
+		for _, j := range batchResp.Jobs {
+			fmt.Fprintf(stdout, "  [%s] job_id=%s status=%s reserved=%d\n", j.TargetLang, j.JobID, j.Status, j.ReservedCredits)
+		}
+		if batchResp.StudioURL != "" {
+			fmt.Fprintf(stdout, "studio: %s\n", batchResp.StudioURL)
+		}
+		return nil
+	}
+
+	body["target_lang"] = strings.TrimSpace(*targetLang)
 	raw, _, err := client.DoJSON(ctx, http.MethodPost, "/v1/workflows/localize", body, headers, true)
 	if err != nil {
 		return err
@@ -1118,19 +1172,134 @@ func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		JobID           string `json:"job_id"`
 		Status          string `json:"status"`
 		ReservedCredits int    `json:"reserved_credits"`
+		ProjectID       string `json:"project_id"`
+		StudioURL       string `json:"studio_url"`
 	}
 	_ = json.Unmarshal(raw, &submitResp)
 
-	shouldWait := *wait || *outPath != "" || *thumbPath != ""
+	shouldWait := *wait || *outPath != "" || *thumbPath != "" || *srtOut != "" || *biSrtOut != ""
 	if !shouldWait {
 		if *asJSON {
 			return writePrettyJSON(stdout, raw)
 		}
 		fmt.Fprintf(stdout, "job_id: %s  status: %s  reserved_credits: %d\n", submitResp.JobID, submitResp.Status, submitResp.ReservedCredits)
+		if submitResp.StudioURL != "" {
+			fmt.Fprintf(stdout, "studio: %s\n", submitResp.StudioURL)
+		}
 		return nil
 	}
 
-	return pollAndDownload(ctx, client, submitResp.JobID, *pollInterval, *outPath, *thumbPath, *asJSON, stdout, stderr)
+	if err := pollAndDownload(ctx, client, submitResp.JobID, *pollInterval, *outPath, *thumbPath, *asJSON, stdout, stderr); err != nil {
+		return err
+	}
+	if !*asJSON && submitResp.StudioURL != "" {
+		fmt.Fprintf(stdout, "studio: %s\n", submitResp.StudioURL)
+	}
+	if *srtOut != "" || *biSrtOut != "" {
+		if err := exportJobSubtitles(ctx, client, submitResp.JobID, *srtOut, *biSrtOut); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func exportJobSubtitles(ctx context.Context, client *Client, jobID, srtOut, biSrtOut string) error {
+	raw, _, err := client.DoJSON(ctx, http.MethodGet, "/v1/renders/"+url.PathEscape(jobID), nil, nil, true)
+	if err != nil {
+		return fmt.Errorf("fetch completed job for subtitles: %w", err)
+	}
+	var job struct {
+		Payload struct {
+			Dub struct {
+				Segments []struct {
+					ID         string  `json:"id"`
+					Start      float64 `json:"start"`
+					End        float64 `json:"end"`
+					SourceText string  `json:"source_text"`
+					Text       string  `json:"text"`
+				} `json:"segments"`
+			} `json:"dub"`
+		} `json:"payload"`
+		Stages []struct {
+			StageName string `json:"stage_name"`
+			Metrics   struct {
+				Dub struct {
+					Segments []struct {
+						ID  string `json:"id"`
+						Fit struct {
+							Start float64 `json:"start"`
+							End   float64 `json:"end"`
+						} `json:"fit"`
+					} `json:"segments"`
+				} `json:"dub"`
+			} `json:"metrics"`
+		} `json:"stages"`
+	}
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return fmt.Errorf("parse job for subtitles: %w", err)
+	}
+	fitTimes := make(map[string][2]float64)
+	for _, st := range job.Stages {
+		if st.StageName == "DUBBING" {
+			for _, seg := range st.Metrics.Dub.Segments {
+				if seg.Fit.End > seg.Fit.Start {
+					fitTimes[seg.ID] = [2]float64{seg.Fit.Start, seg.Fit.End}
+				}
+			}
+		}
+	}
+	formatTS := func(sec float64) string {
+		if sec < 0 {
+			sec = 0
+		}
+		ms := int64(sec*1000 + 0.5)
+		h := ms / 3600000
+		ms %= 3600000
+		m := ms / 60000
+		ms %= 60000
+		s := ms / 1000
+		ms %= 1000
+		return fmt.Sprintf("%02d:%02d:%02d,%03d", h, m, s, ms)
+	}
+	build := func(bilingual bool) string {
+		var b strings.Builder
+		idx := 1
+		for _, seg := range job.Payload.Dub.Segments {
+			txt := strings.TrimSpace(seg.Text)
+			src := strings.TrimSpace(seg.SourceText)
+			if txt == "" {
+				continue
+			}
+			st, en := seg.Start, seg.End
+			if ft, ok := fitTimes[seg.ID]; ok {
+				st, en = ft[0], ft[1]
+			}
+			if en <= st {
+				en = st + 0.5
+			}
+			if idx > 1 {
+				b.WriteString("\n")
+			}
+			body := txt
+			if bilingual && src != "" && src != txt {
+				body = txt + "\n" + src
+			}
+			fmt.Fprintf(&b, "%d\n%s --> %s\n%s\n", idx, formatTS(st), formatTS(en), body)
+			idx++
+		}
+		return b.String()
+	}
+	if srtOut != "" {
+		if err := os.WriteFile(srtOut, []byte(build(false)), 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", srtOut, err)
+		}
+	}
+	if biSrtOut != "" {
+		if err := os.WriteFile(biSrtOut, []byte(build(true)), 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", biSrtOut, err)
+		}
+	}
+	return nil
 }
 
 // --- status ---
