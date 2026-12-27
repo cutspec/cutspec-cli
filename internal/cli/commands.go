@@ -553,6 +553,9 @@ func cmdContactSheet(ctx context.Context, args []string, stdout, stderr io.Write
 			if derr != nil {
 				return derr
 			}
+			// Omit huge base64 blob from stdout once saved to disk so agents do not blow up context.
+			raw = removeJSONField(raw, "image_base64")
+			raw = injectJSONField(raw, "output_path", *outPath)
 			if !*asJSON {
 				fmt.Fprintf(stderr, "saved contact sheet (%d bytes) -> %s\n", n, *outPath)
 			}
@@ -604,11 +607,13 @@ func cmdTranscript(ctx context.Context, args []string, stdout, stderr io.Writer)
 func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("dub-plan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	lang := fs.String("language", "", "Optional spoken-language hint (e.g. zh)")
+	lang := fs.String("language", "", "Optional source spoken-language hint (e.g. zh, en)")
+	sourceLang := fs.String("source-lang", "", "Alias for --language (source spoken-language hint, e.g. zh, en)")
 	target := fs.String("target-lang", "", "Target language code (default en)")
-	rate := fs.Float64("voice-rate", 0, "Target voice speed in syllables/second for budgets (2-8, default 4.2)")
+	rate := fs.Float64("voice-rate", 0, "Target voice speed in syllables/second for budgets (2-8, default auto by target-lang)")
 	translate := fs.Bool("translate", false, "Also translate every segment on the platform (managed mode), fitted to its budget")
 	glossaryFile := fs.String("glossary", "", "With --translate: JSON file mapping source terms to fixed translations")
+	_ = fs.Bool("json", true, "Output JSON (dub-plan always prints JSON; accepted for CLI consistency)")
 	apiURL := fs.String("api-url", "", "Override API base URL")
 	apiKey := fs.String("api-key", "", "Override API key")
 	pos, err := parseInterspersed(fs, args)
@@ -616,7 +621,7 @@ func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	if len(pos) < 1 {
-		return errors.New("usage: cutspec dub-plan [--language zh] [--target-lang en] [--voice-rate 4.2] [--translate [--glossary terms.json]] <source>")
+		return errors.New("usage: cutspec dub-plan [--source-lang en] [--target-lang zh] [--voice-rate 5.4] [--translate [--glossary terms.json]] [--json] <source>")
 	}
 	if *rate != 0 && (*rate < 2 || *rate > 8) {
 		return errors.New("--voice-rate must be between 2 and 8 syllables per second")
@@ -634,8 +639,12 @@ func cmdDubPlan(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	payload := map[string]any{"source": src}
-	if v := strings.TrimSpace(*lang); v != "" {
-		payload["language"] = v
+	srcLangVal := strings.TrimSpace(*sourceLang)
+	if srcLangVal == "" {
+		srcLangVal = strings.TrimSpace(*lang)
+	}
+	if srcLangVal != "" {
+		payload["language"] = srcLangVal
 	}
 	if v := strings.TrimSpace(*target); v != "" {
 		payload["target_lang"] = v
@@ -1189,7 +1198,14 @@ func cmdLocalize(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		return nil
 	}
 
-	if err := pollAndDownload(ctx, client, submitResp.JobID, *pollInterval, *outPath, *thumbPath, *asJSON, stdout, stderr); err != nil {
+	extra := map[string]any{}
+	if submitResp.ProjectID != "" {
+		extra["project_id"] = submitResp.ProjectID
+	}
+	if submitResp.StudioURL != "" {
+		extra["studio_url"] = submitResp.StudioURL
+	}
+	if err := pollAndDownloadWithMeta(ctx, client, submitResp.JobID, *pollInterval, *outPath, *thumbPath, *asJSON, extra, stdout, stderr); err != nil {
 		return err
 	}
 	if !*asJSON && submitResp.StudioURL != "" {
@@ -1474,6 +1490,10 @@ func cmdRetry(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 }
 
 func pollAndDownload(ctx context.Context, client *Client, jobID string, interval time.Duration, outPath, thumbPath string, asJSON bool, stdout, stderr io.Writer) error {
+	return pollAndDownloadWithMeta(ctx, client, jobID, interval, outPath, thumbPath, asJSON, nil, stdout, stderr)
+}
+
+func pollAndDownloadWithMeta(ctx context.Context, client *Client, jobID string, interval time.Duration, outPath, thumbPath string, asJSON bool, extraFields map[string]any, stdout, stderr io.Writer) error {
 	if interval < 500*time.Millisecond {
 		interval = 500 * time.Millisecond
 	}
@@ -1526,6 +1546,9 @@ func pollAndDownload(ctx context.Context, client *Client, jobID string, interval
 				}
 			}
 			if asJSON {
+				for k, v := range extraFields {
+					raw = injectJSONField(raw, k, v)
+				}
 				if localOut != nil {
 					raw = injectJSONField(raw, "local_output", localOut)
 				}

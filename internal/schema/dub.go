@@ -203,10 +203,12 @@ func validateDub(spec *TimelineSpec) []ValidationError {
 		if fc := sp.Face; fc != nil && (fc.X < 0 || fc.X > 1 || fc.Y < 0 || fc.Y > 1) {
 			add(f+".face", "INVALID_DUB_FACE", "%s.face x and y are fractions of the frame between 0 and 1", f)
 		}
-		if (sp.Face != nil || len(sp.Faces) > 0) && clipIdx >= 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(spec.Timeline[clipIdx].Crop)), "auto_reframe") {
+		if (sp.Face != nil || len(sp.Faces) > 0) && clipIdx >= 0 &&
+			spec.Timeline[clipIdx].LipSync != nil && spec.Timeline[clipIdx].LipSync.Enabled &&
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(spec.Timeline[clipIdx].Crop)), "auto_reframe") {
 			// Reframing crops the frame before lip-sync, so face points would
 			// no longer match the picture.
-			add(f+".face", "DUB_FACE_WITH_REFRAME", "%s: face and faces cannot be used when the dubbed clip uses auto_reframe crop", f)
+			add(f+".face", "DUB_FACE_WITH_REFRAME", "%s: face and faces cannot be used when the dubbed clip uses auto_reframe crop with lip_sync", f)
 		}
 	}
 

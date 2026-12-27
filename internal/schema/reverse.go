@@ -11,6 +11,30 @@ import (
 // every frame of it. At 1080p30 it is about 23 seconds of reversed footage.
 const MaxReverseBufferBytes int64 = 2 << 30
 
+// WantsTransparentWebM reports whether the output is a VP9 WebM that must
+// preserve an alpha channel (a timeline clip using transparent
+// background_removal and no explicit opaque pixel_format override).
+func WantsTransparentWebM(spec *TimelineSpec) bool {
+	if spec == nil || !strings.EqualFold(strings.TrimSpace(spec.Output.Format), "webm") {
+		return false
+	}
+	if spec.Output.Encoding != nil {
+		if pf := strings.TrimSpace(spec.Output.Encoding.PixelFormat); pf != "" {
+			return strings.EqualFold(pf, "yuva420p")
+		}
+		if c := strings.ToLower(strings.TrimSpace(spec.Output.Encoding.Codec)); c != "" && c != "vp9" {
+			return false
+		}
+	}
+	for _, clip := range spec.Timeline {
+		if clip.BackgroundRemoval != nil && clip.BackgroundRemoval.Enabled &&
+			strings.EqualFold(strings.TrimSpace(clip.BackgroundRemoval.Background), "transparent") {
+			return true
+		}
+	}
+	return false
+}
+
 // ReverseBufferBytes is the memory the reversed clips of spec need, all of
 // them together, at the output size and frame rate.
 func ReverseBufferBytes(spec *TimelineSpec) int64 {
@@ -22,9 +46,17 @@ func ReverseBufferBytes(spec *TimelineSpec) int64 {
 	pixFmt := "yuv420p"
 	if spec.Output.Encoding != nil && strings.TrimSpace(spec.Output.Encoding.PixelFormat) != "" {
 		pixFmt = strings.TrimSpace(spec.Output.Encoding.PixelFormat)
+	} else if WantsTransparentWebM(spec) {
+		pixFmt = "yuva420p"
 	}
 	bytesPerPixel := 1.5
 	switch {
+	case strings.HasPrefix(pixFmt, "yuva420p"):
+		bytesPerPixel = 2.5
+	case strings.HasPrefix(pixFmt, "yuva422p"):
+		bytesPerPixel = 3
+	case strings.HasPrefix(pixFmt, "yuva444p"):
+		bytesPerPixel = 4
 	case strings.HasPrefix(pixFmt, "yuv422p"):
 		bytesPerPixel = 2
 	case strings.HasPrefix(pixFmt, "yuv444p"):

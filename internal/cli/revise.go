@@ -31,8 +31,9 @@ applied. Stages whose inputs did not change are reused and not charged.
 
   patch.json / -          a JSON Patch array, e.g.
                           [{"op":"replace","path":"/captions/highlight_color","value":"#FFD400"}]
-  --set /path=<json>      shorthand for one "replace" op; repeatable. A value that is
-                          not valid JSON is taken as a string:
+  --set /path=<json>      shorthand for one "add" op ("replace" for array indices
+                          like /timeline/1); repeatable. A value that is not valid
+                          JSON is taken as a string:
                           --set /captions/highlight_color=#FFD400 --set /timeline/2/end=12.5
   --refresh               recompute every stage instead of reusing cached results
   --dry-run               print the revised timeline and estimated credits; create nothing`
@@ -51,7 +52,7 @@ func cmdRevise(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	dryRun := fs.Bool("dry-run", false, "Print the revised timeline and credit estimate without creating a job")
 	refresh := fs.Bool("refresh", false, "Recompute every stage instead of reusing cached results")
 	var sets stringList
-	fs.Var(&sets, "set", "Replace one field: <json-pointer>=<json value> (repeatable)")
+	fs.Var(&sets, "set", "Set or add one field: <json-pointer>=<json value> (repeatable)")
 	idemKey := fs.String("idempotency-key", "", "Custom Idempotency-Key (auto-generated UUID if omitted)")
 	pollInterval := fs.Duration("poll-interval", 2*time.Second, "Polling interval when --wait is enabled")
 	asJSON := fs.Bool("json", false, "Output JSON")
@@ -134,7 +135,30 @@ func cmdRevise(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	return pollAndDownload(ctx, client, submitResp.JobID, *pollInterval, *outPath, *thumbPath, *asJSON, stdout, stderr)
 }
 
-// setFlagsToPatch turns --set <pointer>=<value> flags into "replace" ops.
+// isArrayIndexToken reports whether a JSON Pointer reference token (RFC 6901)
+// is a non-negative array index ("0" or "[1-9][0-9]*").
+func isArrayIndexToken(seg string) bool {
+	if seg == "" {
+		return false
+	}
+	if seg == "0" {
+		return true
+	}
+	if seg[0] < '1' || seg[0] > '9' {
+		return false
+	}
+	for i := 1; i < len(seg); i++ {
+		if seg[i] < '0' || seg[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// setFlagsToPatch turns --set <pointer>=<value> flags into RFC 6902 patch ops.
+// Object members and array appends ("/-") use "add" so absent optional fields
+// can be created; numeric array indices (e.g. "/timeline/1") use "replace" so
+// existing elements are updated rather than shifted by insertion.
 func setFlagsToPatch(sets []string) ([]json.RawMessage, error) {
 	ops := make([]json.RawMessage, 0, len(sets))
 	for _, s := range sets {
@@ -148,7 +172,11 @@ func setFlagsToPatch(sets []string) ([]json.RawMessage, error) {
 			quoted, _ := json.Marshal(val)
 			value = quoted
 		}
-		op, err := json.Marshal(map[string]any{"op": "replace", "path": path, "value": value})
+		opName := "add"
+		if idx := strings.LastIndex(path, "/"); idx >= 0 && isArrayIndexToken(path[idx+1:]) {
+			opName = "replace"
+		}
+		op, err := json.Marshal(map[string]any{"op": opName, "path": path, "value": value})
 		if err != nil {
 			return nil, err
 		}

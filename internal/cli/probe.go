@@ -83,6 +83,12 @@ func localFFProbe(ctx context.Context, path string) (*LocalMediaInfo, error) {
 			AvgFrameRate  string `json:"avg_frame_rate"`
 			RFrameRate    string `json:"r_frame_rate"`
 			Duration      string `json:"duration"`
+			Tags          struct {
+				Rotate string `json:"rotate"`
+			} `json:"tags"`
+			SideData []struct {
+				Rotation float64 `json:"rotation"`
+			} `json:"side_data_list"`
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
@@ -115,6 +121,9 @@ func localFFProbe(ctx context.Context, path string) (*LocalMediaInfo, error) {
 			info.VideoCodec = s.CodecName
 			info.Width = s.Width
 			info.Height = s.Height
+			if streamQuarterTurn(s.SideData, s.Tags.Rotate) {
+				info.Width, info.Height = s.Height, s.Width
+			}
 			info.PixFmt = s.PixFmt
 			info.ColorSpace = s.ColorSpace
 			info.ColorTransfer = s.ColorTransfer
@@ -141,6 +150,24 @@ func localFFProbe(ctx context.Context, path string) (*LocalMediaInfo, error) {
 		}
 	}
 	return info, nil
+}
+
+func streamQuarterTurn(sideData []struct {
+	Rotation float64 `json:"rotation"`
+}, tagRotate string) bool {
+	isQuarter := func(deg float64) bool {
+		turn := math.Abs(math.Mod(deg, 180))
+		return math.Abs(turn-90) < 1
+	}
+	for _, sd := range sideData {
+		if isQuarter(sd.Rotation) {
+			return true
+		}
+	}
+	if deg, err := strconv.ParseFloat(strings.TrimSpace(tagRotate), 64); err == nil && isQuarter(deg) {
+		return true
+	}
+	return false
 }
 
 func parseFFProbeFPS(avg, real string) float64 {
@@ -184,6 +211,22 @@ func injectJSONField(raw []byte, key string, val any) []byte {
 		return raw
 	}
 	obj[key] = val
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func removeJSONField(raw []byte, key string) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return raw
+	}
+	if _, exists := obj[key]; !exists {
+		return raw
+	}
+	delete(obj, key)
 	out, err := json.Marshal(obj)
 	if err != nil {
 		return raw

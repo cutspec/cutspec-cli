@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,6 +61,46 @@ func (c *Client) requireKey() error {
 	return nil
 }
 
+// isRetryable429 reports whether a request is a safe, non-billing read or media
+// probe that can automatically back off and retry on HTTP 429 (e.g. when parallel
+// CLI calls briefly hit the per-workspace concurrent media slot limit).
+func isRetryable429(method, path string) bool {
+	if method == http.MethodGet {
+		return true
+	}
+	if method != http.MethodPost {
+		return false
+	}
+	p, _, _ := strings.Cut(path, "?")
+	switch p {
+	case "/v1/media/inspect", "/v1/media/silences", "/v1/media/contact-sheet",
+		"/v1/media/transcript", "/v1/media/dub-plan", "/v1/media/precheck-face":
+		return true
+	}
+	return false
+}
+
+const maxAutoRetryAfter = 10 * time.Second
+
+// retryAfterDelay parses Retry-After and reports (delay, shouldRetry).
+// When the server asks us to wait longer than maxAutoRetryAfter (e.g. a daily
+// quota or long rate-limit window), retrying in-process would only waste time
+// and load the server, so we return ok=false and surface the 429 immediately.
+func retryAfterDelay(header string, attempt int) (time.Duration, bool) {
+	if s := strings.TrimSpace(header); s != "" {
+		secs, err := strconv.Atoi(s)
+		if err != nil || secs < 0 {
+			return 0, false
+		}
+		d := time.Duration(secs) * time.Second
+		if d > maxAutoRetryAfter {
+			return 0, false
+		}
+		return d, true
+	}
+	return time.Duration(attempt+1) * 2 * time.Second, true
+}
+
 // DoJSON performs an authenticated JSON request and returns the raw response body.
 func (c *Client) DoJSON(ctx context.Context, method, path string, body any, extraHeaders map[string]string, requireAuth bool) ([]byte, int, error) {
 	if requireAuth {
@@ -66,61 +108,97 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, body any, extr
 			return nil, 0, err
 		}
 	}
-	var reader io.Reader
+	var payloadBytes []byte
 	if body != nil {
 		switch v := body.(type) {
 		case []byte:
-			reader = bytes.NewReader(v)
+			payloadBytes = v
 		case json.RawMessage:
-			reader = bytes.NewReader(v)
+			payloadBytes = v
 		default:
 			encoded, err := json.Marshal(v)
 			if err != nil {
 				return nil, 0, fmt.Errorf("marshal request: %w", err)
 			}
-			reader = bytes.NewReader(encoded)
+			payloadBytes = encoded
 		}
-	}
-	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("User-Agent", "cutspec-cli/"+Version)
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	for k, v := range extraHeaders {
-		req.Header.Set(k, v)
 	}
 
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return nil, 0, err
+	maxAttempts := 1
+	if isRetryable429(method, path) {
+		maxAttempts = 3
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	if err != nil {
-		return nil, resp.StatusCode, err
-	}
-	if resp.StatusCode >= 400 {
-		apiErr := &APIError{StatusCode: resp.StatusCode, RawBody: string(raw)}
-		var envelope struct {
-			Error struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		var reader io.Reader
+		if payloadBytes != nil {
+			reader = bytes.NewReader(payloadBytes)
 		}
-		if json.Unmarshal(raw, &envelope) == nil && (envelope.Error.Code != "" || envelope.Error.Message != "") {
-			apiErr.Code = envelope.Error.Code
-			apiErr.Message = envelope.Error.Message
+		req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
+		if err != nil {
+			return nil, 0, err
 		}
-		return raw, resp.StatusCode, apiErr
+		req.Header.Set("User-Agent", "cutspec-cli/"+Version)
+		req.Header.Set("Accept", "application/json")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if c.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		}
+		for k, v := range extraHeaders {
+			req.Header.Set(k, v)
+		}
+
+		resp, err := c.HTTPClient.Do(req)
+		if err != nil {
+			return nil, 0, err
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, resp.StatusCode, readErr
+		}
+		if resp.StatusCode == http.StatusTooManyRequests && attempt+1 < maxAttempts {
+			var errEnv struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			_ = json.Unmarshal(raw, &errEnv)
+			if errEnv.Error.Code != "transcript_daily_limit" {
+				if delay, ok := retryAfterDelay(resp.Header.Get("Retry-After"), attempt); ok {
+					if delay > 0 {
+						fmt.Fprintf(os.Stderr, "cutspec: rate limited (%s), retrying in %s...\n", errEnv.Error.Code, delay)
+						timer := time.NewTimer(delay)
+						select {
+						case <-ctx.Done():
+							timer.Stop()
+							return nil, 0, ctx.Err()
+						case <-timer.C:
+						}
+					}
+					continue
+				}
+			}
+		}
+		if resp.StatusCode >= 400 {
+			apiErr := &APIError{StatusCode: resp.StatusCode, RawBody: string(raw)}
+			var envelope struct {
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(raw, &envelope) == nil && (envelope.Error.Code != "" || envelope.Error.Message != "") {
+				apiErr.Code = envelope.Error.Code
+				apiErr.Message = envelope.Error.Message
+			}
+			return raw, resp.StatusCode, apiErr
+		}
+		return raw, resp.StatusCode, nil
 	}
-	return raw, resp.StatusCode, nil
+	return nil, 0, errors.New("request failed after retries")
 }
 
 // UploadResult summarizes a completed Direct-to-R2 upload or SHA-256 instant hit.
@@ -168,6 +246,7 @@ func (c *Client) UploadFile(ctx context.Context, localPath string) (*UploadResul
 		AssetID      string `json:"asset_id"`
 		AssetURI     string `json:"asset_uri"`
 		InstantHit   bool   `json:"instant_hit"`
+		Strategy     string `json:"strategy"`
 		UploadType   string `json:"upload_type"`
 		UploadURL    string `json:"upload_url"`
 		PresignedURL string `json:"presigned_url"`
@@ -206,19 +285,81 @@ func (c *Client) UploadFile(ctx context.Context, localPath string) (*UploadResul
 	uploadHTTP := &http.Client{Timeout: 30 * time.Minute}
 	var completedParts []map[string]any
 
-	if initResp.UploadType == "multipart" && len(initResp.Parts) > 0 {
+	isMultipart := initResp.Strategy == "multipart" || initResp.UploadType == "multipart"
+	if isMultipart && len(initResp.Parts) > 0 {
+		type partTask struct {
+			idx     int
+			partNum int
+			offset  int64
+			size    int64
+			url     string
+		}
+		tasks := make([]partTask, len(initResp.Parts))
 		var offset int64
-		for _, part := range initResp.Parts {
-			sr := io.NewSectionReader(f, offset, part.SizeBytes)
-			etag, uerr := putPresigned(ctx, uploadHTTP, part.PresignedURL, sr, part.SizeBytes, "")
-			if uerr != nil {
-				return nil, fmt.Errorf("upload part %d: %w", part.PartNumber, uerr)
+		for i, part := range initResp.Parts {
+			tasks[i] = partTask{
+				idx:     i,
+				partNum: part.PartNumber,
+				offset:  offset,
+				size:    part.SizeBytes,
+				url:     part.PresignedURL,
 			}
-			completedParts = append(completedParts, map[string]any{
-				"part_number": part.PartNumber,
-				"etag":        etag,
-			})
 			offset += part.SizeBytes
+		}
+		completedParts = make([]map[string]any, len(tasks))
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var firstErr error
+		uploadCtx, cancelUpload := context.WithCancel(ctx)
+		defer cancelUpload()
+
+		for _, pt := range tasks {
+			wg.Add(1)
+			go func(pt partTask) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+				case <-uploadCtx.Done():
+					return
+				}
+				defer func() { <-sem }()
+
+				var etag string
+				var uerr error
+				for attempt := 0; attempt < 3; attempt++ {
+					if uploadCtx.Err() != nil {
+						return
+					}
+					sr := io.NewSectionReader(f, pt.offset, pt.size)
+					etag, uerr = putPresigned(uploadCtx, uploadHTTP, pt.url, sr, pt.size, "")
+					if uerr == nil {
+						break
+					}
+					select {
+					case <-uploadCtx.Done():
+						return
+					case <-time.After(time.Duration(1<<attempt) * time.Second):
+					}
+				}
+				if uerr != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("upload part %d: %w", pt.partNum, uerr)
+						cancelUpload()
+					}
+					mu.Unlock()
+					return
+				}
+				completedParts[pt.idx] = map[string]any{
+					"part_number": pt.partNum,
+					"etag":        etag,
+				}
+			}(pt)
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return nil, firstErr
 		}
 	} else {
 		putURL := initResp.UploadURL

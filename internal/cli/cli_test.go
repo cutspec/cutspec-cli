@@ -439,3 +439,169 @@ func TestSkillAPIRewriterKeepsPathPrefix(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+func TestUploadMultipartStrategyConcurrent(t *testing.T) {
+	var completedParts []map[string]any
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/uploads/init":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"asset_id":"ast_multi1",
+				"asset_uri":"asset://ast_multi1",
+				"instant_hit":false,
+				"strategy":"multipart",
+				"parts":[
+					{"part_number":1,"size_bytes":4,"presigned_url":"` + srv.URL + `/put/1"},
+					{"part_number":2,"size_bytes":4,"presigned_url":"` + srv.URL + `/put/2"},
+					{"part_number":3,"size_bytes":2,"presigned_url":"` + srv.URL + `/put/3"}
+				]
+			}`))
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/put/"):
+			part := strings.TrimPrefix(r.URL.Path, "/put/")
+			w.Header().Set("ETag", `"etag-`+part+`"`)
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/uploads/ast_multi1/complete":
+			var body struct {
+				Parts []map[string]any `json:"parts"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			completedParts = body.Parts
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"asset_id":"ast_multi1","status":"READY"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	src := filepath.Join(t.TempDir(), "big.mp4")
+	if err := os.WriteFile(src, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(srv.URL, "cs_live_test")
+	res, err := c.UploadFile(context.Background(), src)
+	if err != nil {
+		t.Fatalf("UploadFile multipart failed: %v", err)
+	}
+	if res.AssetURI != "asset://ast_multi1" || len(completedParts) != 3 {
+		t.Fatalf("unexpected result=%+v parts=%+v", res, completedParts)
+	}
+	for i, wantETag := range []string{`"etag-1"`, `"etag-2"`, `"etag-3"`} {
+		if completedParts[i]["etag"] != wantETag {
+			t.Fatalf("part[%d] = %+v, want etag %s", i, completedParts[i], wantETag)
+		}
+	}
+}
+
+func TestContactSheetOmitsBase64WhenSavedToFile(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/media/contact-sheet":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"image_base64":"AAAA","image_url":"` + srv.URL + `/sheet.jpg","timestamps":[0,2]}`))
+		case "/sheet.jpg":
+			_, _ = w.Write([]byte("jpegbytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CUTSPEC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("CUTSPEC_API_URL", srv.URL)
+	t.Setenv("CUTSPEC_API_KEY", "cs_live_test")
+
+	outFile := filepath.Join(t.TempDir(), "sheet.jpg")
+	var out, errBuf bytes.Buffer
+	if code := Run(context.Background(), []string{"contact-sheet", "-o", outFile, "--json", "asset://ast_1"}, nil, &out, &errBuf); code != 0 {
+		t.Fatalf("contact-sheet failed: %s", errBuf.String())
+	}
+	if strings.Contains(out.String(), "image_base64") || !strings.Contains(out.String(), `"output_path"`) {
+		t.Fatalf("expected base64 omitted and output_path added, got:\n%s", out.String())
+	}
+}
+
+func TestLocalizeWaitJSONPreservesStudioURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/workflows/localize":
+			_, _ = w.Write([]byte(`{"job_id":"job-loc-1","status":"QUEUED","reserved_credits":100,"project_id":"proj-9","studio_url":"https://cutspec.dev/console/localize?project=proj-9"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/renders/job-loc-1":
+			_, _ = w.Write([]byte(`{"job_id":"job-loc-1","status":"COMPLETED","progress":100,"actual_credits":80,"output_url":"https://example.invalid/out.mp4"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CUTSPEC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("CUTSPEC_API_URL", srv.URL)
+	t.Setenv("CUTSPEC_API_KEY", "cs_live_test")
+
+	var out, errBuf bytes.Buffer
+	if code := Run(context.Background(), []string{"localize", "--target-lang", "en", "--wait", "--poll-interval", "500ms", "--json", "asset://ast_1"}, nil, &out, &errBuf); code != 0 {
+		t.Fatalf("localize failed: %s", errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"project_id": "proj-9"`) || !strings.Contains(out.String(), `"studio_url": "https://cutspec.dev/console/localize?project=proj-9"`) {
+		t.Fatalf("expected project_id and studio_url preserved in --wait --json output:\n%s", out.String())
+	}
+}
+
+func TestDubPlanAcceptsSourceLangAndJSONFlagsAndRetries429(t *testing.T) {
+	var attempts int
+	var gotPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/media/dub-plan" {
+			http.NotFound(w, r)
+			return
+		}
+		attempts++
+		if attempts == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":"workspace_media_busy","message":"busy"}}`))
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotPayload)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"target_lang":"zh","voice_rate":5.4,"segments":[]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("CUTSPEC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("CUTSPEC_API_URL", srv.URL)
+	t.Setenv("CUTSPEC_API_KEY", "cs_live_test")
+
+	var out, errBuf bytes.Buffer
+	code := Run(context.Background(), []string{"dub-plan", "--source-lang", "en", "--target-lang", "zh", "--json", "asset://ast_1"}, nil, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("dub-plan failed (code=%d): %s", code, errBuf.String())
+	}
+	if attempts != 2 {
+		t.Fatalf("expected 429 auto-retry (2 attempts), got %d", attempts)
+	}
+	if gotPayload["language"] != "en" || gotPayload["target_lang"] != "zh" {
+		t.Fatalf("unexpected dub-plan payload: %+v", gotPayload)
+	}
+}
+
+func TestClientDoesNotRetryLongRetryAfter429(t *testing.T) {
+	var attempts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"code":"transcript_daily_limit","message":"daily limit reached"}}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "cs_live_test")
+	_, status, err := c.DoJSON(context.Background(), http.MethodPost, "/v1/media/transcript", map[string]any{"source": "asset://ast_1"}, nil, true)
+	if err == nil || status != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 error, got status=%d err=%v", status, err)
+	}
+	if attempts != 1 {
+		t.Fatalf("expected no retry when Retry-After > 10s, got %d attempts", attempts)
+	}
+}

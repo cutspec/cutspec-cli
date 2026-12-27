@@ -50,8 +50,8 @@ func TestReviseSendsPatchAndPrintsSavings(t *testing.T) {
 	if len(got.Patch) != 3 || got.DryRun || got.Refresh || idemKey == "" {
 		t.Fatalf("unexpected request: %+v idempotency=%q", got, idemKey)
 	}
-	if got.Patch[1]["path"] != "/captions/highlight_color" || got.Patch[1]["value"] != "#FFD400" || got.Patch[1]["op"] != "replace" {
-		t.Fatalf("--set with a non-JSON value must become a string replace: %+v", got.Patch[1])
+	if got.Patch[1]["path"] != "/captions/highlight_color" || got.Patch[1]["value"] != "#FFD400" || got.Patch[1]["op"] != "add" {
+		t.Fatalf("--set with a non-JSON value must become a string add: %+v", got.Patch[1])
 	}
 	if got.Patch[2]["value"] != float64(60) {
 		t.Fatalf("--set with a JSON value must keep its type: %+v", got.Patch[2])
@@ -59,6 +59,28 @@ func TestReviseSendsPatchAndPrintsSavings(t *testing.T) {
 	for _, want := range []string{"parent_job_id: job-1", "reused from cache (not charged): 35 (rife=32, tts=3) credits"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestSetFlagsToPatchArrayIndexVsObjectMember(t *testing.T) {
+	ops, err := setFlagsToPatch([]string{
+		`/captions/highlight_color=#FFD400`,
+		`/timeline/0/end=2.5`,
+		`/timeline/1={"source":"cam","start":0,"end":3}`,
+		`/timeline/-={"source":"cam","start":3,"end":5}`,
+	})
+	if err != nil {
+		t.Fatalf("setFlagsToPatch: %v", err)
+	}
+	wantOps := []string{"add", "add", "replace", "add"}
+	for i, raw := range ops {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatalf("op[%d] unmarshal: %v", i, err)
+		}
+		if m["op"] != wantOps[i] {
+			t.Errorf("op[%d] path=%v: got op=%v, want %s", i, m["path"], m["op"], wantOps[i])
 		}
 	}
 }
